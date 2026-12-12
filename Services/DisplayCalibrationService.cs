@@ -200,7 +200,7 @@ public static class DisplayCalibrationService
     }
 
     /// <summary>
-    /// Determines whether the target TV monitor is the exact same physical display hosting the DM Studio window.
+    /// Determines whether the target TV monitor is the exact same physical display hosting the Dice Chaos Display window.
     /// </summary>
     public static bool IsSameMonitorAsWindow(Window? dmWindow, MonitorDescriptor? targetMonitor)
     {

@@ -10,6 +10,7 @@ using Xunit.Abstractions;
 
 namespace DiceChaosDisplay.Tests;
 
+[Collection("WpfUi")]
 public sealed class EngineAnd8KStressTests
 {
     private readonly ITestOutputHelper _output;

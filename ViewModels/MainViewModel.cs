@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -9,6 +10,17 @@ using DiceChaosDisplay.Models;
 using DiceChaosDisplay.Services;
 
 namespace DiceChaosDisplay.ViewModels;
+
+public sealed record WikiLinkChip(string Target, string DisplayText);
+
+[Flags]
+public enum ViewportRepaintTarget
+{
+    None = 0,
+    Dm = 1,
+    Tv = 2,
+    Both = Dm | Tv
+}
 
 public sealed class MainViewModel : ObservableObject, IDisposable
 {
@@ -40,12 +52,27 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private bool _isRightInspectorExpanded = true;
     private bool _isSceneStripExpanded = true;
+    private bool _isFlrRailCollapsed;
+    private bool _isTouchMode;
+    private PerformanceMode _performanceMode = PerformanceMode.Auto;
+    private bool _staticLightsEnabled;
+    private PerformanceBudget _activePerformanceBudget =
+        PerformanceProfileService.BuildBudget(PerformanceMode.Auto, staticLightsEnabled: false);
+    private bool _checkForUpdatesOnStartup = true;
+    private bool _includePrereleaseUpdates = true;
+    private string? _skippedUpdateVersion;
+    private GitHubReleaseInfo? _availableUpdateRelease;
+    private int _polygonDraftPointCount;
+    private bool _cachedBlackoutBanner;
+    private bool _cachedFogWarning;
+    private string _cachedPreviewTitle = "Dice Chaos Display — Player TV Preview (Press F12 or Esc to Close)";
 
     private DmToolMode _activeTool = DmToolMode.FogBrush;
     private FogPaintOperation _fogOperation = FogPaintOperation.Reveal;
     private double _fogBrushRadius = 80.0;
     private double _fogFeatherSoftness = 0.25;
     private double _dmFogOpacity = 0.55;
+    private bool _autoRevealRoomOnDoorOpen = true;
 
     // Layer Visibility & Display Toggles
     private bool _showFogOnDm = true;
@@ -83,7 +110,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private DmPinModel? _selectedDmPin;
 
-    private string _statusMessage = "Ready — Drop a 4K/8K map, .dd2vtt/.uvtt, or MP4/WEBM battlemap onto the workspace.";
+    private string _statusMessage = "Ready — Drop a .dcvtt bundle, 4K/8K map, .dd2vtt/.uvtt, or MP4/WEBM battlemap onto the workspace.";
 
     private readonly List<ActivePingAnimation> _activePings = new();
 
@@ -91,11 +118,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<HandoutItemModel> Handouts { get; } = new();
     public ObservableCollection<MonitorDescriptor> AvailableMonitors { get; } = new();
     public ObservableCollection<string> RecentCampaignFiles { get; } = new();
+    public ObservableCollection<WikiLinkChip> SelectedPinWikiLinks { get; } = new();
 
     public IReadOnlyList<ActivePingAnimation> ActivePings => _activePings;
 
-    public event EventHandler? ViewportRepaintRequested;
+    public event EventHandler<ViewportRepaintTarget>? ViewportRepaintRequested;
     public event EventHandler? RequestFitDmCamera;
+    public event EventHandler? RequestFinishPolygonDraft;
+    public event EventHandler? RequestUndoPolygonDraftPoint;
+    public event EventHandler? RequestCancelPolygonDraft;
 
     public string CampaignName
     {
@@ -133,7 +164,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     public string WindowTitle =>
-        $"DiceChaos DM Studio — {CampaignName}{(HasUnsavedChanges ? " *" : "")}";
+        $"Dice Chaos Display — {CampaignName}{(HasUnsavedChanges ? " *" : "")}";
 
     public TvDisplayProfile TvProfile => _campaign.TvProfile;
 
@@ -147,12 +178,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 _stagedScene.IsStaged = false;
                 _stagedScene.HistoryChanged -= OnSceneHistoryChanged;
+                _stagedScene.PropertyChanged -= OnStagedScenePropertyChanged;
             }
             _stagedScene = value;
             if (_stagedScene is not null)
             {
                 _stagedScene.IsStaged = true;
                 _stagedScene.HistoryChanged += OnSceneHistoryChanged;
+                _stagedScene.PropertyChanged += OnStagedScenePropertyChanged;
             }
 
             SelectedToken = null;
@@ -164,6 +197,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsStagedDifferentFromLive));
             OnPropertyChanged(nameof(IsSceneActivelyBroadcasting));
             OnPropertyChanged(nameof(IsSceneQueuedWhileTvOff));
+            OnPropertyChanged(nameof(IsAmbientTopRightVisible));
             NotifyUndoRedoChanged();
             CleanupInactiveScenes();
             RequestViewportRepaint();
@@ -197,10 +231,340 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool IsSceneActivelyBroadcasting => _stagedScene is not null && ReferenceEquals(_stagedScene, _liveTvScene) && _isPlayerWindowOpen;
     public bool IsSceneQueuedWhileTvOff => _stagedScene is not null && ReferenceEquals(_stagedScene, _liveTvScene) && !_isPlayerWindowOpen;
 
+    public bool IsFlrRailCollapsed
+    {
+        get => _isFlrRailCollapsed;
+        set => SetProperty(ref _isFlrRailCollapsed, value);
+    }
+
+    public bool IsTouchMode
+    {
+        get => _isTouchMode;
+        set => SetTouchMode(value, persist: true);
+    }
+
+    public void SetTouchMode(bool enabled, bool persist = true)
+    {
+        if (!SetProperty(ref _isTouchMode, enabled, nameof(IsTouchMode))) return;
+        TouchThemeService.ApplyTouchDensity(Application.Current?.Resources, enabled);
+        if (persist)
+        {
+            var settings = CampaignStorageService.LoadUserSettings();
+            settings.TouchModeEnabled = enabled;
+            CampaignStorageService.SaveUserSettings(settings);
+        }
+        StatusMessage = enabled
+            ? "Touch-Friendly UI Mode ON — Enlarged buttons, menus, sliders & fingertip hit targets (2-finger pinch/pan always active)."
+            : "Desktop UI Density restored (2-finger pinch/pan & long-press touch gestures remain active).";
+        RequestViewportRepaint(ViewportRepaintTarget.Dm);
+    }
+
+    public PerformanceMode PerformanceMode
+    {
+        get => _performanceMode;
+        set => SetPerformanceMode(value, persist: true);
+    }
+
+    public bool IsEcoModeActive
+    {
+        get => _activePerformanceBudget.IsEcoEffective;
+        set => SetPerformanceMode(value ? PerformanceMode.LowPowerEco : PerformanceMode.Balanced, persist: true);
+    }
+
+    public bool StaticLightsEnabled
+    {
+        get => _staticLightsEnabled;
+        set => SetStaticLightsEnabled(value, persist: true);
+    }
+
+    public PerformanceBudget ActivePerformanceBudget => _activePerformanceBudget;
+
+    public int EffectiveMaxPlateDimension
+    {
+        get
+        {
+            var mon = _selectedTvMonitor ?? AvailableMonitors.FirstOrDefault();
+            int tvW = mon?.PhysicalBounds.Width ?? 3840;
+            int tvH = mon?.PhysicalBounds.Height ?? 2160;
+            return _activePerformanceBudget.ResolveMaxPlateDimension(tvW, tvH);
+        }
+    }
+
+    public string PerformanceStatusBadge
+    {
+        get
+        {
+            string modeStr = _performanceMode switch
+            {
+                PerformanceMode.LowPowerEco => "⚡ Eco",
+                PerformanceMode.Balanced => "Balanced",
+                _ => _activePerformanceBudget.IsEcoEffective ? "⚡ Auto-Eco" : "Auto (Balanced)"
+            };
+            return _staticLightsEnabled ? $"{modeStr} · Static Lights" : modeStr;
+        }
+    }
+
+    public void SetPerformanceMode(PerformanceMode mode, bool persist = true)
+    {
+        bool modeChanged = SetProperty(ref _performanceMode, mode, nameof(PerformanceMode));
+        var nextBudget = PerformanceProfileService.BuildBudget(_performanceMode, _staticLightsEnabled);
+        bool budgetChanged = !Equals(_activePerformanceBudget, nextBudget);
+        _activePerformanceBudget = nextBudget;
+
+        if (!modeChanged && !budgetChanged) return;
+
+        if (persist)
+        {
+            var settings = CampaignStorageService.LoadUserSettings();
+            settings.PerformanceMode = mode;
+            CampaignStorageService.SaveUserSettings(settings);
+        }
+
+        ApplyPerformanceBudgetToScenes();
+        OnPropertyChanged(nameof(IsEcoModeActive));
+        OnPropertyChanged(nameof(ActivePerformanceBudget));
+        OnPropertyChanged(nameof(EffectiveMaxPlateDimension));
+        OnPropertyChanged(nameof(PerformanceStatusBadge));
+
+        StatusMessage = _activePerformanceBudget.IsEcoEffective
+            ? $"Low-Power Eco Mode ON ({PerformanceStatusBadge}) — Reduced RAM/VRAM, gentle flicker & display-matched 4K/1080p scaling."
+            : $"Balanced Performance Mode ({PerformanceStatusBadge}) — Full 4K/8K detail with isolated DM/TV repaints.";
+        RequestViewportRepaint(ViewportRepaintTarget.Both);
+    }
+
+    public void SetStaticLightsEnabled(bool enabled, bool persist = true)
+    {
+        if (!SetProperty(ref _staticLightsEnabled, enabled, nameof(StaticLightsEnabled))) return;
+
+        _activePerformanceBudget = PerformanceProfileService.BuildBudget(_performanceMode, _staticLightsEnabled);
+
+        if (persist)
+        {
+            var settings = CampaignStorageService.LoadUserSettings();
+            settings.StaticLightsEnabled = enabled;
+            CampaignStorageService.SaveUserSettings(settings);
+        }
+
+        ApplyPerformanceBudgetToScenes();
+        OnPropertyChanged(nameof(ActivePerformanceBudget));
+        OnPropertyChanged(nameof(PerformanceStatusBadge));
+        StatusMessage = enabled
+            ? "Static Lights ON — Light flicker disabled (0% idle CPU/GPU when paused)."
+            : "Dynamic Light Flicker ON — Animated candle/torch glow restored.";
+        RequestViewportRepaint(ViewportRepaintTarget.Both);
+    }
+
+    public string CurrentAppVersionDisplay => GitHubUpdateService.GetCurrentAppVersion().ToTagString();
+
+    public bool CheckForUpdatesOnStartup
+    {
+        get => _checkForUpdatesOnStartup;
+        set
+        {
+            if (!SetProperty(ref _checkForUpdatesOnStartup, value)) return;
+            var settings = CampaignStorageService.LoadUserSettings();
+            settings.CheckForUpdatesOnStartup = value;
+            CampaignStorageService.SaveUserSettings(settings);
+        }
+    }
+
+    public bool IncludePrereleaseUpdates
+    {
+        get => _includePrereleaseUpdates;
+        set
+        {
+            if (!SetProperty(ref _includePrereleaseUpdates, value)) return;
+            var settings = CampaignStorageService.LoadUserSettings();
+            settings.IncludePrereleaseUpdates = value;
+            CampaignStorageService.SaveUserSettings(settings);
+        }
+    }
+
+    public GitHubReleaseInfo? AvailableUpdateRelease
+    {
+        get => _availableUpdateRelease;
+        set
+        {
+            if (SetProperty(ref _availableUpdateRelease, value))
+            {
+                OnPropertyChanged(nameof(HasAvailableUpdate));
+                OnPropertyChanged(nameof(UpdateAvailableBadgeText));
+            }
+        }
+    }
+
+    public bool HasAvailableUpdate => _availableUpdateRelease is not null;
+
+    public string UpdateAvailableBadgeText => _availableUpdateRelease is { } rel
+        ? (rel.IsPrerelease ? $"⬆ Beta {rel.TagName}" : $"⬆ Update {rel.TagName}")
+        : "";
+
+    public void SkipUpdateVersion(string tagName, bool persist = true)
+    {
+        _skippedUpdateVersion = tagName;
+        if (persist)
+        {
+            var settings = CampaignStorageService.LoadUserSettings();
+            settings.SkippedUpdateVersion = tagName;
+            CampaignStorageService.SaveUserSettings(settings);
+        }
+
+        if (_availableUpdateRelease is not null &&
+            string.Equals(_availableUpdateRelease.TagName, tagName, StringComparison.OrdinalIgnoreCase))
+        {
+            AvailableUpdateRelease = null;
+        }
+        StatusMessage = $"Skipped update notification for {tagName} (you can still check anytime under Help → Check for Updates).";
+    }
+
+    public async Task CheckForUpdatesBackgroundAsync(
+        bool ignoreThrottle = false,
+        GitHubUpdateService? serviceOverride = null,
+        AppSemVer? currentVersionOverride = null,
+        CancellationToken ct = default)
+    {
+        if (!_checkForUpdatesOnStartup && !ignoreThrottle)
+            return;
+
+        if (!ignoreThrottle)
+        {
+            var settings = CampaignStorageService.LoadUserSettings();
+            if (settings.LastUpdateCheckUtc is DateTime lastCheck &&
+                (DateTime.UtcNow - lastCheck).TotalHours < 12.0)
+            {
+                return;
+            }
+        }
+
+        GitHubUpdateService? ownedService = serviceOverride is null ? new GitHubUpdateService() : null;
+        try
+        {
+            var svc = serviceOverride ?? ownedService!;
+            var result = await svc.CheckForUpdateAsync(_includePrereleaseUpdates, currentVersionOverride, ct);
+
+            if (serviceOverride is null)
+            {
+                var settings = CampaignStorageService.LoadUserSettings();
+                settings.LastUpdateCheckUtc = DateTime.UtcNow;
+                CampaignStorageService.SaveUserSettings(settings);
+            }
+
+            if (result.Status == UpdateCheckStatus.UpdateAvailable && result.AvailableRelease is { } rel)
+            {
+                if (!string.Equals(rel.TagName, _skippedUpdateVersion, StringComparison.OrdinalIgnoreCase))
+                {
+                    AvailableUpdateRelease = rel;
+                    string kind = rel.IsPrerelease ? "beta version" : "update";
+                    StatusMessage = $"New {kind} {rel.TagName} available on GitHub — click '{UpdateAvailableBadgeText}' to install.";
+                }
+            }
+        }
+        catch
+        {
+            // Background startup checks are strictly silent offline / on transient network errors
+        }
+        finally
+        {
+            ownedService?.Dispose();
+        }
+    }
+
+    private void ApplyPerformanceBudgetToScenes()
+    {
+        int maxPlate = EffectiveMaxPlateDimension;
+        foreach (var s in Scenes)
+        {
+            s.ApplyPerformanceBudget(_activePerformanceBudget, maxPlate);
+        }
+        UpdateVideoSuspensionState();
+    }
+
+    private void UpdateVideoSuspensionState()
+    {
+        bool suspendLiveVideo = _activePerformanceBudget.IsEcoEffective &&
+                                (_isTvBlackedOut || IsHandoutVisible);
+        foreach (var s in Scenes)
+        {
+            if (s.VideoInstance is not null)
+            {
+                bool shouldSuspend = suspendLiveVideo || (!s.IsStaged && !s.IsLiveOnTv);
+                s.VideoInstance.SetSuspended(shouldSuspend);
+            }
+        }
+    }
+
+    public int PolygonDraftPointCount => _polygonDraftPointCount;
+    public bool HasPolygonDraft => _polygonDraftPointCount > 0;
+    public bool CanFinishPolygonDraft => _polygonDraftPointCount >= 3;
+    public string PolygonDraftFinishLabel => ActiveTool == DmToolMode.RoomPrep
+        ? $"✓ Save Room ({_polygonDraftPointCount} pts)"
+        : $"✓ Apply Fog ({_polygonDraftPointCount} pts)";
+
+    public void UpdatePolygonDraftCount(int count)
+    {
+        int clamped = Math.Max(0, count);
+        if (_polygonDraftPointCount == clamped) return;
+        _polygonDraftPointCount = clamped;
+        OnPropertyChanged(nameof(PolygonDraftPointCount));
+        OnPropertyChanged(nameof(HasPolygonDraft));
+        OnPropertyChanged(nameof(CanFinishPolygonDraft));
+        OnPropertyChanged(nameof(PolygonDraftFinishLabel));
+    }
+
+    public void TriggerFinishPolygonDraft() => RequestFinishPolygonDraft?.Invoke(this, EventArgs.Empty);
+    public void TriggerUndoPolygonDraftPoint() => RequestUndoPolygonDraftPoint?.Invoke(this, EventArgs.Empty);
+    public void TriggerCancelPolygonDraft() => RequestCancelPolygonDraft?.Invoke(this, EventArgs.Empty);
+
+    public bool IsAmbientTopRightVisible =>
+        !_isRightInspectorExpanded && (_stagedScene?.HasActiveLightingPresets ?? false);
+
+    public bool IsTvBlackoutBannerVisible => _isPlayerWindowOpen && _isTvBlackedOut;
+
+    public bool IsTvFullyFoggedWarningVisible =>
+        _isPlayerWindowOpen
+        && !_isTvBlackedOut
+        && _liveTvScene is { UseDynamicLosFog: false } live
+        && (live.GetFogEngineForView(isDmView: false)?.IsCompletelyHidden == true);
+
+    public string PlayerPreviewWindowTitle =>
+        IsTvBlackoutBannerVisible
+            ? "Dice Chaos Display — Player TV Preview [BLACKED OUT — Press B to Show]"
+            : (IsTvFullyFoggedWarningVisible
+                ? "Dice Chaos Display — Player TV Preview [100% FOGGED — Use Reveal All / Outside / Brush / LoS]"
+                : "Dice Chaos Display — Player TV Preview (Press F12 or Esc to Close)");
+
+    public void RefreshTvVisibilityBannerState()
+    {
+        bool blackout = IsTvBlackoutBannerVisible;
+        if (blackout != _cachedBlackoutBanner)
+        {
+            _cachedBlackoutBanner = blackout;
+            OnPropertyChanged(nameof(IsTvBlackoutBannerVisible));
+        }
+
+        bool fogWarn = IsTvFullyFoggedWarningVisible;
+        if (fogWarn != _cachedFogWarning)
+        {
+            _cachedFogWarning = fogWarn;
+            OnPropertyChanged(nameof(IsTvFullyFoggedWarningVisible));
+        }
+
+        string title = PlayerPreviewWindowTitle;
+        if (!string.Equals(title, _cachedPreviewTitle, StringComparison.Ordinal))
+        {
+            _cachedPreviewTitle = title;
+            OnPropertyChanged(nameof(PlayerPreviewWindowTitle));
+        }
+    }
+
     public bool IsRightInspectorExpanded
     {
         get => _isRightInspectorExpanded;
-        set => SetProperty(ref _isRightInspectorExpanded, value);
+        set
+        {
+            if (SetProperty(ref _isRightInspectorExpanded, value))
+                OnPropertyChanged(nameof(IsAmbientTopRightVisible));
+        }
     }
 
     public bool IsSceneStripExpanded
@@ -243,8 +607,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 TvProfile.PreferredMonitorDeviceName = value.DeviceName;
                 SaveDefaultTvProfile();
                 SyncOfflineTvViewportSizeFromMonitor();
+                ApplyPerformanceBudgetToScenes();
                 UpdateTvCameraSync();
                 OnPropertyChanged(nameof(ComputedPhysicalPpiDisplay));
+                OnPropertyChanged(nameof(EffectiveMaxPlateDimension));
             }
         }
     }
@@ -283,6 +649,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 OnPropertyChanged(nameof(TvPowerButtonText));
                 OnPropertyChanged(nameof(TvPowerToolTip));
+                RefreshTvVisibilityBannerState();
             }
         }
     }
@@ -300,7 +667,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         !_isPlayerWindowOpen
             ? "Player TV Screen is OFF — Click or press F12 to turn ON"
             : (_isPlayerWindowPreviewMode
-                ? "Player TV is ON in Floating Preview Mode (same display as DM Studio) — Click or press F12 / Esc to turn OFF"
+                ? "Player TV is ON in Floating Preview Mode (same display as Dice Chaos Display) — Click or press F12 / Esc to turn OFF"
                 : "Player TV Screen is LIVE on Secondary Display — Click or press F12 to turn OFF");
 
     public void PrepareForPlayerWindowOpen()
@@ -327,7 +694,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         set
         {
             if (SetProperty(ref _isTvBlackedOut, value))
-                RequestViewportRepaint();
+            {
+                UpdateVideoSuspensionState();
+                RequestViewportRepaint(ViewportRepaintTarget.Both);
+            }
         }
     }
 
@@ -349,7 +719,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         private set
         {
             if (SetProperty(ref _activeHandoutBitmap, value))
+            {
                 OnPropertyChanged(nameof(IsHandoutVisible));
+                UpdateVideoSuspensionState();
+            }
         }
     }
 
@@ -385,7 +758,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     UpdateTvCameraSync();
                 }
                 OnPropertyChanged(nameof(DmZoomPercentText));
-                RequestViewportRepaint();
+                RequestViewportRepaint(ViewportRepaintTarget.Dm);
             }
         }
     }
@@ -403,7 +776,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     _liveTvScene.Model.TvCenterY = value.CenterMapY;
                     _liveTvScene.Model.TvZoom = value.Zoom;
                 }
-                RequestViewportRepaint();
+                RequestViewportRepaint(ViewportRepaintTarget.Both);
             }
         }
     }
@@ -416,7 +789,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _dmViewportSize, value))
             {
                 if (TvProfile.SyncMode == TvSyncMode.MirrorDm) UpdateTvCameraSync();
-                RequestViewportRepaint();
+                RequestViewportRepaint(ViewportRepaintTarget.Dm);
             }
         }
     }
@@ -429,7 +802,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _tvViewportSize, value))
             {
                 UpdateTvCameraSync();
-                RequestViewportRepaint();
+                RequestViewportRepaint(ViewportRepaintTarget.Both);
             }
         }
     }
@@ -463,7 +836,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _activeTool, value))
             {
                 IsRulerActive = false;
-                RequestViewportRepaint();
+                OnPropertyChanged(nameof(PolygonDraftFinishLabel));
+                RequestViewportRepaint(ViewportRepaintTarget.Dm);
             }
         }
     }
@@ -474,7 +848,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         set
         {
             if (SetProperty(ref _fogOperation, value))
-                RequestViewportRepaint();
+                RequestViewportRepaint(ViewportRepaintTarget.Dm);
         }
     }
 
@@ -484,7 +858,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         set
         {
             if (SetProperty(ref _fogBrushRadius, Math.Clamp(value, 8.0, 800.0)))
-                RequestViewportRepaint();
+                RequestViewportRepaint(ViewportRepaintTarget.Dm);
         }
     }
 
@@ -503,64 +877,70 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (SetProperty(ref _dmFogOpacity, clamped))
             {
                 _campaign.DmFogOpacity = clamped;
-                RequestViewportRepaint();
+                RequestViewportRepaint(ViewportRepaintTarget.Dm);
             }
         }
+    }
+
+    public bool AutoRevealRoomOnDoorOpen
+    {
+        get => _autoRevealRoomOnDoorOpen;
+        set => SetProperty(ref _autoRevealRoomOnDoorOpen, value);
     }
 
     // Layer Visibility Properties
     public bool ShowFogOnDm
     {
         get => _showFogOnDm;
-        set { if (SetProperty(ref _showFogOnDm, value)) RequestViewportRepaint(); }
+        set { if (SetProperty(ref _showFogOnDm, value)) RequestViewportRepaint(ViewportRepaintTarget.Dm); }
     }
 
     public bool ShowUvttWallGuides
     {
         get => _showUvttWallGuides;
-        set { if (SetProperty(ref _showUvttWallGuides, value)) RequestViewportRepaint(); }
+        set { if (SetProperty(ref _showUvttWallGuides, value)) RequestViewportRepaint(ViewportRepaintTarget.Dm); }
     }
 
     public bool ShowDmRoomBadges
     {
         get => _showDmRoomBadges;
-        set { if (SetProperty(ref _showDmRoomBadges, value)) RequestViewportRepaint(); }
+        set { if (SetProperty(ref _showDmRoomBadges, value)) RequestViewportRepaint(ViewportRepaintTarget.Dm); }
     }
 
     public bool ShowTokensLayer
     {
         get => _showTokensLayer;
-        set { if (SetProperty(ref _showTokensLayer, value)) RequestViewportRepaint(); }
+        set { if (SetProperty(ref _showTokensLayer, value)) RequestViewportRepaint(ViewportRepaintTarget.Both); }
     }
 
     public bool ShowAoeLayer
     {
         get => _showAoeLayer;
-        set { if (SetProperty(ref _showAoeLayer, value)) RequestViewportRepaint(); }
+        set { if (SetProperty(ref _showAoeLayer, value)) RequestViewportRepaint(ViewportRepaintTarget.Both); }
     }
 
     public bool ShowPencilLayer
     {
         get => _showPencilLayer;
-        set { if (SetProperty(ref _showPencilLayer, value)) RequestViewportRepaint(); }
+        set { if (SetProperty(ref _showPencilLayer, value)) RequestViewportRepaint(ViewportRepaintTarget.Both); }
     }
 
     public bool ShowDmPinsLayer
     {
         get => _showDmPinsLayer;
-        set { if (SetProperty(ref _showDmPinsLayer, value)) RequestViewportRepaint(); }
+        set { if (SetProperty(ref _showDmPinsLayer, value)) RequestViewportRepaint(ViewportRepaintTarget.Dm); }
     }
 
     public bool ShowTvFrameGuide
     {
         get => _showTvFrameGuide;
-        set { if (SetProperty(ref _showTvFrameGuide, value)) RequestViewportRepaint(); }
+        set { if (SetProperty(ref _showTvFrameGuide, value)) RequestViewportRepaint(ViewportRepaintTarget.Dm); }
     }
 
     public bool ShowAoeLabelsAlways
     {
         get => _showAoeLabelsAlways;
-        set { if (SetProperty(ref _showAoeLabelsAlways, value)) RequestViewportRepaint(); }
+        set { if (SetProperty(ref _showAoeLabelsAlways, value)) RequestViewportRepaint(ViewportRepaintTarget.Dm); }
     }
 
     public bool CanUndo => _stagedScene?.CanUndo ?? false;
@@ -587,19 +967,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool IsRulerActive
     {
         get => _isRulerActive;
-        set { if (SetProperty(ref _isRulerActive, value)) RequestViewportRepaint(); }
+        set { if (SetProperty(ref _isRulerActive, value)) RequestViewportRepaint(_showRulerOnTv ? ViewportRepaintTarget.Both : ViewportRepaintTarget.Dm); }
     }
 
     public Point RulerStartMapPt
     {
         get => _rulerStartMapPt;
-        set { _rulerStartMapPt = value; RequestViewportRepaint(); }
+        set { _rulerStartMapPt = value; RequestViewportRepaint(_showRulerOnTv ? ViewportRepaintTarget.Both : ViewportRepaintTarget.Dm); }
     }
 
     public Point RulerEndMapPt
     {
         get => _rulerEndMapPt;
-        set { _rulerEndMapPt = value; RequestViewportRepaint(); }
+        set { _rulerEndMapPt = value; RequestViewportRepaint(_showRulerOnTv ? ViewportRepaintTarget.Both : ViewportRepaintTarget.Dm); }
     }
 
     public AoeShape NewAoeShape
@@ -657,7 +1037,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         set
         {
             if (SetProperty(ref _selectedAoeTemplate, value))
-                RequestViewportRepaint();
+                RequestViewportRepaint(ViewportRepaintTarget.Dm);
         }
     }
 
@@ -703,7 +1083,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         set
         {
             if (SetProperty(ref _selectedToken, value))
-                RequestViewportRepaint();
+                RequestViewportRepaint(ViewportRepaintTarget.Dm);
         }
     }
 
@@ -713,8 +1093,35 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         set
         {
             if (SetProperty(ref _selectedDmPin, value))
-                RequestViewportRepaint();
+            {
+                RebuildSelectedPinWikiLinks();
+                RequestViewportRepaint(ViewportRepaintTarget.Dm);
+            }
         }
+    }
+
+    public void RebuildSelectedPinWikiLinks()
+    {
+        SelectedPinWikiLinks.Clear();
+        if (_selectedDmPin is null) return;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void ExtractFrom(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            foreach (Match m in Regex.Matches(text, @"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]"))
+            {
+                string target = m.Groups[1].Value.Trim();
+                string display = m.Groups[2].Success ? m.Groups[2].Value.Trim() : target;
+                if (!string.IsNullOrEmpty(target) && seen.Add(target))
+                {
+                    SelectedPinWikiLinks.Add(new WikiLinkChip(target, display));
+                }
+            }
+        }
+
+        ExtractFrom(_selectedDmPin.ReadAloud);
+        ExtractFrom(_selectedDmPin.Notes);
     }
 
     public string StatusMessage
@@ -727,6 +1134,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         var userSettings = CampaignStorageService.LoadUserSettings();
         _campaign.TvProfile = userSettings.DefaultTvProfile;
+        _isTouchMode = userSettings.TouchModeEnabled;
+        _performanceMode = userSettings.PerformanceMode;
+        _staticLightsEnabled = userSettings.StaticLightsEnabled;
+        _checkForUpdatesOnStartup = userSettings.CheckForUpdatesOnStartup;
+        _includePrereleaseUpdates = userSettings.IncludePrereleaseUpdates;
+        _skippedUpdateVersion = userSettings.SkippedUpdateVersion;
+        _activePerformanceBudget = PerformanceProfileService.BuildBudget(_performanceMode, _staticLightsEnabled);
+        TouchThemeService.ApplyTouchDensity(Application.Current?.Resources, _isTouchMode);
         RefreshRecentCampaigns(userSettings);
         HookTvProfileEvents();
         RefreshMonitors();
@@ -801,13 +1216,30 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             string ext = Path.GetExtension(path).ToLowerInvariant();
             SceneMediaType mediaType = ext switch
             {
+                ".dcvtt" => SceneMediaType.DcvttBundle,
                 ".uvtt" or ".dd2vtt" or ".df2vtt" => SceneMediaType.UvttBundle,
                 ".mp4" or ".webm" or ".mkv" or ".avi" or ".mov" => SceneMediaType.VideoMap,
                 _ => SceneMediaType.StaticImage
             };
 
             SceneViewModel svm;
-            if (mediaType == SceneMediaType.UvttBundle)
+            if (mediaType == SceneMediaType.DcvttBundle)
+            {
+                StatusMessage = $"Importing multi-floor .dcvtt bundle '{Path.GetFileName(path)}'...";
+                var dcvtt = await DcvttImportService.InspectBundleAsync(path);
+                svm = AttachSceneViewModel(dcvtt.Scene, dcvttSummary: dcvtt);
+
+                // Automatically apply 1-inch TV calibration if user hasn't manually locked physical-ruler PPI
+                if (dcvtt.Manifest.Canvas?.TvCalibration is { } cal && TvProfile.ManualPhysicalPpi <= 0.01)
+                {
+                    if (cal.DiagonalInches >= 10.0 && cal.DiagonalInches <= 150.0)
+                    {
+                        TvProfile.DiagonalInches = cal.DiagonalInches;
+                    }
+                    TvProfile.SyncMode = TvSyncMode.PhysicalOneInch;
+                }
+            }
+            else if (mediaType == SceneMediaType.UvttBundle)
             {
                 StatusMessage = $"Importing Universal VTT map '{Path.GetFileName(path)}'...";
                 var uvtt = await UvttImportService.ImportAsync(path);
@@ -1169,54 +1601,140 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         if (_stagedScene?.FogEngine is null) return;
         var scene = _stagedScene;
+        var targetFog = scene.FogEngine;
+        bool prevLos = scene.UseDynamicLosFog;
         var prevRoomStates = scene.Rooms.ToDictionary(r => r, r => r.IsRevealed);
 
-        scene.FogEngine.RevealAll();
+        scene.UseDynamicLosFog = false;
+        targetFog.RevealAll();
         foreach (var r in scene.Rooms) r.IsRevealed = true;
 
         scene.RecordCustomHistoryStep(
             "Reveal All Fog",
             undoAction: () =>
             {
-                scene.FogEngine?.Undo();
+                targetFog.Undo();
+                scene.UseDynamicLosFog = prevLos;
                 foreach (var kv in prevRoomStates) kv.Key.IsRevealed = kv.Value;
             },
             redoAction: () =>
             {
-                scene.FogEngine?.Redo();
+                scene.UseDynamicLosFog = false;
+                targetFog.Redo();
                 foreach (var kv in prevRoomStates) kv.Key.IsRevealed = true;
             });
 
         HasUnsavedChanges = true;
         NotifyUndoRedoChanged();
         RequestViewportRepaint();
+        StatusMessage = "Revealed all Fog of War on active floor.";
     }
 
     public void HideAllFog()
     {
         if (_stagedScene?.FogEngine is null) return;
         var scene = _stagedScene;
+        var targetFog = scene.FogEngine;
+        bool prevLos = scene.UseDynamicLosFog;
         var prevRoomStates = scene.Rooms.ToDictionary(r => r, r => r.IsRevealed);
 
-        scene.FogEngine.HideAll();
+        scene.UseDynamicLosFog = false;
+        targetFog.HideAll();
         foreach (var r in scene.Rooms) r.IsRevealed = false;
 
         scene.RecordCustomHistoryStep(
             "Hide All Fog",
             undoAction: () =>
             {
-                scene.FogEngine?.Undo();
+                targetFog.Undo();
+                scene.UseDynamicLosFog = prevLos;
                 foreach (var kv in prevRoomStates) kv.Key.IsRevealed = kv.Value;
             },
             redoAction: () =>
             {
-                scene.FogEngine?.Redo();
+                scene.UseDynamicLosFog = false;
+                targetFog.Redo();
                 foreach (var kv in prevRoomStates) kv.Key.IsRevealed = false;
             });
 
         HasUnsavedChanges = true;
         NotifyUndoRedoChanged();
         RequestViewportRepaint();
+        StatusMessage = "Reset Fog of War to hidden on active floor.";
+    }
+
+    public void RevealExteriorFog()
+    {
+        var scene = _stagedScene;
+        if (scene is not { IsDcvttScene: true } || scene.DmActiveFloor is not { } floor || floor.FogEngine is not { } targetFog)
+            return;
+
+        if (floor.Walls.Count == 0)
+        {
+            RevealAllFog();
+            return;
+        }
+
+        var mask = WallAwareFogService.ComputeExteriorMask(floor.Walls, floor.Portals, scene.PixelWidth, scene.PixelHeight);
+        bool prevLos = scene.UseDynamicLosFog;
+        var prevRoomStates = scene.Rooms.ToDictionary(r => r, r => r.IsRevealed);
+
+        scene.UseDynamicLosFog = false;
+        targetFog.ApplyExteriorReveal(mask, FogFeatherSoftness);
+
+        scene.RecordCustomHistoryStep(
+            $"Reveal Outside ({floor.ShortCode})",
+            undoAction: () =>
+            {
+                targetFog.Undo();
+                scene.UseDynamicLosFog = prevLos;
+                foreach (var kv in prevRoomStates) kv.Key.IsRevealed = kv.Value;
+            },
+            redoAction: () =>
+            {
+                scene.UseDynamicLosFog = false;
+                targetFog.Redo();
+            });
+
+        HasUnsavedChanges = true;
+        NotifyUndoRedoChanged();
+        RequestViewportRepaint();
+        StatusMessage = $"Revealed outside on {floor.ShortCode} while keeping closed rooms hidden in Fog of War (click any door to reveal its room).";
+    }
+
+    public void RevealOrHideEnclosedRoomAt(SceneViewModel scene, Point mapPt, FogPaintOperation op)
+    {
+        if (!scene.IsDcvttScene || scene.DmActiveFloor is not { } floor || floor.FogEngine is not { } targetFog)
+            return;
+
+        var mask = WallAwareFogService.ComputeConnectedRegionMask(
+            floor.Walls,
+            floor.Portals,
+            scene.PixelWidth,
+            scene.PixelHeight,
+            [mapPt]);
+
+        bool prevLos = scene.UseDynamicLosFog;
+        scene.UseDynamicLosFog = false;
+        targetFog.ApplyFloodMask(mask, op, FogFeatherSoftness, recordUndo: true);
+
+        scene.RecordCustomHistoryStep(
+            $"{(op == FogPaintOperation.Reveal ? "Reveal" : "Hide")} Enclosed Room ({floor.ShortCode})",
+            undoAction: () =>
+            {
+                targetFog.Undo();
+                scene.UseDynamicLosFog = prevLos;
+            },
+            redoAction: () =>
+            {
+                scene.UseDynamicLosFog = false;
+                targetFog.Redo();
+            });
+
+        HasUnsavedChanges = true;
+        NotifyUndoRedoChanged();
+        RequestViewportRepaint();
+        StatusMessage = $"{(op == FogPaintOperation.Reveal ? "Revealed" : "Hid")} enclosed room on {floor.ShortCode} (Ctrl+Z to undo).";
     }
 
     public void AddPencilStrokeWithHistory(PencilStrokeModel stroke)
@@ -1396,9 +1914,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             MapX = mapPoint.X,
             MapY = mapPoint.Y,
-            Code = $"P{num}",
+            PinNumber = num,
+            Code = $"#{num}",
             Title = $"Location {num}",
-            Notes = ""
+            Notes = "",
+            LevelId = scene.DmActiveFloor?.Id
         };
 
         pin.PropertyChanged += (_, _) => { HasUnsavedChanges = true; RequestViewportRepaint(); };
@@ -1413,6 +1933,307 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         RequestViewportRepaint();
         return pin;
     }
+
+    #region Multi-Floor .dcvtt Portals, Spoiler Pin Reveals, Wiki-Links & World Navigation
+
+    public async Task SelectDcvttFloorAsync(DcvttFloorRuntime floor)
+    {
+        if (_stagedScene is null || !_stagedScene.IsDcvttScene) return;
+        await _stagedScene.SelectFloorAsync(floor.Id, affectDm: true, affectTv: _stagedScene.SyncTvFloor);
+        StatusMessage = _stagedScene.SyncTvFloor
+            ? $"Active Floor (DM & TV): {floor.ShortCode} — {floor.Name} ({floor.ElevationBadge})"
+            : $"DM Floor Preview: {floor.ShortCode} — {floor.Name} (TV remains on {_stagedScene.TvActiveFloor?.ShortCode})";
+    }
+
+    public async Task StepActiveFloorAsync(int delta)
+    {
+        if (_stagedScene is not { IsDcvttScene: true } scene || scene.Floors.Count <= 1) return;
+        int curIdx = scene.DmActiveFloor is { } cur ? scene.Floors.IndexOf(cur) : 0;
+        if (curIdx < 0) curIdx = 0;
+        int nextIdx = Math.Clamp(curIdx + delta, 0, scene.Floors.Count - 1);
+        if (nextIdx == curIdx) return;
+        await SelectDcvttFloorAsync(scene.Floors[nextIdx]);
+    }
+
+    public void RotateSelectedAoeBy(double deltaDegrees)
+    {
+        if (_stagedScene is not { } scene || _selectedAoeTemplate is not { } aoe) return;
+
+        double prevDeg = aoe.DirectionDegrees;
+        double nextDeg = ((prevDeg + deltaDegrees + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
+        aoe.DirectionDegrees = Math.Round(nextDeg, 1);
+
+        scene.RecordCustomHistoryStep(
+            "Rotate Spell AoE",
+            undoAction: () => aoe.DirectionDegrees = prevDeg,
+            redoAction: () => aoe.DirectionDegrees = Math.Round(nextDeg, 1));
+
+        HasUnsavedChanges = true;
+        NotifyUndoRedoChanged();
+        RequestViewportRepaint();
+    }
+
+    public void NudgeFogBrushRadius(double factor)
+    {
+        FogBrushRadius *= factor;
+    }
+
+    public void TogglePortalClosed(SceneViewModel scene, RuntimePortalModel portal)
+    {
+        var floor = scene.Floors.FirstOrDefault(f => f.Portals.Contains(portal)) ?? scene.DmActiveFloor;
+        if (floor is null) return;
+
+        bool prev = portal.Closed;
+        bool next = !prev;
+
+        // If opening a closed portal in Manual Fog mode with Auto-Reveal enabled,
+        // flood-reveal the enclosed hidden room right behind the doorway in the same Undo step!
+        FloodRegionMask? autoRoomMask = null;
+        FogEngine? targetFog = floor.FogEngine;
+        if (prev && !next && !scene.UseDynamicLosFog && _autoRevealRoomOnDoorOpen &&
+            floor.Walls.Count > 0 && targetFog is not null)
+        {
+            var (rawA, rawB) = WallAwareFogService.GetPortalSideProbePoints(portal, scene.Grid.PixelsPerCell);
+            Point sideA = new(Math.Clamp(rawA.X, 2, Math.Max(2, scene.PixelWidth - 3)), Math.Clamp(rawA.Y, 2, Math.Max(2, scene.PixelHeight - 3)));
+            Point sideB = new(Math.Clamp(rawB.X, 2, Math.Max(2, scene.PixelWidth - 3)), Math.Clamp(rawB.Y, 2, Math.Max(2, scene.PixelHeight - 3)));
+
+            byte alphaA = targetFog.SampleAlphaAtMapPoint(sideA.X, sideA.Y);
+            byte alphaB = targetFog.SampleAlphaAtMapPoint(sideB.X, sideB.Y);
+
+            Point? hiddenSeed = (alphaA < 128 && alphaB >= 128) ? sideB
+                : ((alphaB < 128 && alphaA >= 128) ? sideA : null);
+
+            if (hiddenSeed is Point seed)
+            {
+                // Keep `portal` closed during BFS so flood stops strictly inside the newly entered room!
+                autoRoomMask = WallAwareFogService.ComputeConnectedRegionMask(
+                    floor.Walls,
+                    floor.Portals,
+                    scene.PixelWidth,
+                    scene.PixelHeight,
+                    [seed]);
+            }
+        }
+
+        void ApplyState(bool state)
+        {
+            portal.Closed = state;
+            floor.NotifyPortalGeometryChanged();
+            floor.LightingEngine?.InvalidatePortals([portal]);
+            RequestViewportRepaint(ViewportRepaintTarget.Both);
+        }
+
+        ApplyState(next);
+
+        if (autoRoomMask is not null && targetFog is not null)
+        {
+            targetFog.ApplyFloodMask(autoRoomMask, FogPaintOperation.Reveal, FogFeatherSoftness, recordUndo: true);
+            RequestViewportRepaint();
+
+            scene.RecordCustomHistoryStep(
+                $"Open {portal.Kind} & Reveal Room",
+                undoAction: () =>
+                {
+                    targetFog.Undo();
+                    ApplyState(prev);
+                },
+                redoAction: () =>
+                {
+                    ApplyState(next);
+                    targetFog.Redo();
+                });
+
+            HasUnsavedChanges = true;
+            NotifyUndoRedoChanged();
+            StatusMessage = $"{Capitalize(portal.Kind)} on {floor.ShortCode}: OPEN — auto-revealed enclosed room (Ctrl+Z to undo).";
+            return;
+        }
+
+        scene.RecordCustomHistoryStep(
+            $"{(next ? "Close" : "Open")} {portal.Kind}",
+            undoAction: () => ApplyState(prev),
+            redoAction: () => ApplyState(next));
+
+        HasUnsavedChanges = true;
+        NotifyUndoRedoChanged();
+        StatusMessage = $"{Capitalize(portal.Kind)} on {floor.ShortCode}: {(next ? "CLOSED" : "OPEN")}{(portal.Locked ? " (LOCKED)" : "")}";
+    }
+
+    public void SetAllFloorPortalsClosed(SceneViewModel scene, bool closed)
+    {
+        var floor = scene.DmActiveFloor;
+        if (floor is null || floor.Portals.Count == 0) return;
+
+        var prevStates = floor.Portals.ToDictionary(p => p, p => p.Closed);
+        if (prevStates.Values.All(c => c == closed))
+        {
+            StatusMessage = $"All {floor.Portals.Count} portals on {floor.ShortCode} are already {(closed ? "CLOSED" : "OPEN")}.";
+            return;
+        }
+
+        void ApplyAll(bool isClosed)
+        {
+            foreach (var p in floor.Portals) p.Closed = isClosed;
+            floor.NotifyPortalGeometryChanged();
+            floor.LightingEngine?.InvalidateCache();
+            RequestViewportRepaint();
+        }
+
+        ApplyAll(closed);
+        scene.RecordCustomHistoryStep(
+            $"{(closed ? "Close" : "Open")} All Doors ({floor.ShortCode})",
+            undoAction: () =>
+            {
+                foreach (var kv in prevStates) kv.Key.Closed = kv.Value;
+                floor.NotifyPortalGeometryChanged();
+                floor.LightingEngine?.InvalidateCache();
+                RequestViewportRepaint();
+            },
+            redoAction: () => ApplyAll(closed));
+
+        HasUnsavedChanges = true;
+        NotifyUndoRedoChanged();
+        StatusMessage = $"{(closed ? "Closed" : "Opened")} all {floor.Portals.Count} doors on {floor.ShortCode}.";
+    }
+
+    public void TogglePortalLocked(SceneViewModel scene, RuntimePortalModel portal)
+    {
+        var floor = scene.Floors.FirstOrDefault(f => f.Portals.Contains(portal)) ?? scene.DmActiveFloor;
+        if (floor is null) return;
+
+        bool prev = portal.Locked;
+        bool next = !prev;
+        portal.Locked = next;
+        HasUnsavedChanges = true;
+        RequestViewportRepaint();
+        StatusMessage = $"{Capitalize(portal.Kind)} on {floor.ShortCode}: {(next ? "LOCKED" : "UNLOCKED")}";
+    }
+
+    public void TogglePortalBlocksLight(SceneViewModel scene, RuntimePortalModel portal)
+    {
+        var floor = scene.Floors.FirstOrDefault(f => f.Portals.Contains(portal)) ?? scene.DmActiveFloor;
+        if (floor is null) return;
+
+        portal.BlocksLightWhenClosed = !portal.BlocksLightWhenClosed;
+        floor.NotifyPortalGeometryChanged();
+        floor.LightingEngine?.InvalidatePortals([portal]);
+        HasUnsavedChanges = true;
+        RequestViewportRepaint(ViewportRepaintTarget.Both);
+    }
+
+    public void TogglePinRevealedToPlayers(DmPinModel pin)
+    {
+        pin.RevealedToPlayers = !pin.RevealedToPlayers;
+        HasUnsavedChanges = true;
+        RequestViewportRepaint();
+        StatusMessage = pin.RevealedToPlayers
+            ? $"Revealed pin '{pin.Code} {pin.Title}' onto Player TV."
+            : $"Hid pin '{pin.Code} {pin.Title}' from Player TV (DM-only).";
+    }
+
+    public async Task JumpToWikiLinkTargetAsync(string linkText)
+    {
+        if (_stagedScene is null || string.IsNullOrWhiteSpace(linkText)) return;
+        string q = linkText.Trim();
+
+        // 1. Match DM Pin on current campaign scene (Title, Code, PinNumber, or Aliases)
+        var pinMatch = _stagedScene.DmPins.FirstOrDefault(p =>
+            string.Equals(p.Title, q, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(p.Code, q, StringComparison.OrdinalIgnoreCase) ||
+            (p.PinNumber > 0 && string.Equals($"#{p.PinNumber}", q, StringComparison.OrdinalIgnoreCase)) ||
+            p.Aliases.Any(a => string.Equals(a, q, StringComparison.OrdinalIgnoreCase)));
+
+        if (pinMatch is not null)
+        {
+            if (_stagedScene.IsDcvttScene && !string.IsNullOrEmpty(pinMatch.LevelId) &&
+                _stagedScene.DmActiveFloor?.Id != pinMatch.LevelId)
+            {
+                await _stagedScene.SelectFloorAsync(pinMatch.LevelId, affectDm: true, affectTv: _stagedScene.SyncTvFloor);
+            }
+            SelectedDmPin = pinMatch;
+            DmCamera = DmCamera with { CenterMapX = pinMatch.MapX, CenterMapY = pinMatch.MapY };
+            StatusMessage = $"Jumped to [[{q}]] → {pinMatch.Code} {pinMatch.Title}";
+            return;
+        }
+
+        // 2. Match World SubMapPin or World Label
+        var subPin = _stagedScene.WorldSubMapPins.FirstOrDefault(sp =>
+            string.Equals(sp.Label, q, StringComparison.OrdinalIgnoreCase) ||
+            (sp.Aliases?.Any(a => string.Equals(a, q, StringComparison.OrdinalIgnoreCase)) ?? false));
+        if (subPin is not null)
+        {
+            await JumpToWorldSubMapPinAsync(subPin);
+            return;
+        }
+
+        var wLbl = _stagedScene.WorldLabels.FirstOrDefault(l =>
+            string.Equals(l.Text, q, StringComparison.OrdinalIgnoreCase));
+        if (wLbl is not null)
+        {
+            await JumpToWorldLabelAsync(wLbl);
+            return;
+        }
+
+        StatusMessage = $"Wiki-Link [[{q}]] — matching encounter dossier or scene not loaded in this workspace.";
+    }
+
+    public async Task JumpToWorldLabelAsync(DcvttWorldLabel label)
+    {
+        if (_stagedScene is null || !_stagedScene.IsDcvttScene || _stagedScene.DcvttManifest?.Canvas is not { } c)
+            return;
+
+        if (!string.IsNullOrEmpty(label.LevelId) && _stagedScene.DmActiveFloor?.Id != label.LevelId)
+        {
+            await _stagedScene.SelectFloorAsync(label.LevelId, affectDm: true, affectTv: _stagedScene.SyncTvFloor);
+        }
+
+        double scaleX = _stagedScene.PixelWidth / Math.Max(0.0001, c.WidthCells);
+        double scaleY = _stagedScene.PixelHeight / Math.Max(0.0001, c.HeightCells);
+        Point target = new(label.X * scaleX, label.Y * scaleY);
+        DmCamera = DmCamera with { CenterMapX = target.X, CenterMapY = target.Y };
+        StatusMessage = $"Centered on world label '{label.Text}' ({label.Category}){(label.DmOnly ? " [DM Only]" : "")}.";
+    }
+
+    public async Task JumpToWorldSubMapPinAsync(DcvttSubMapPin pin)
+    {
+        if (_stagedScene is null) return;
+
+        // If another loaded scene in the campaign matches the linked map/bundle title, switch to it!
+        if (!string.IsNullOrWhiteSpace(pin.LinkedDocTitle) || !string.IsNullOrWhiteSpace(pin.TargetDocId))
+        {
+            var matchedScene = Scenes.FirstOrDefault(s =>
+                !ReferenceEquals(s, _stagedScene) &&
+                ((!string.IsNullOrWhiteSpace(pin.TargetDocId) &&
+                  string.Equals(s.DcvttManifest?.Id, pin.TargetDocId, StringComparison.OrdinalIgnoreCase)) ||
+                 (!string.IsNullOrWhiteSpace(pin.LinkedDocTitle) &&
+                  s.Name.Contains(pin.LinkedDocTitle.Replace(".dcmap", "", StringComparison.OrdinalIgnoreCase), StringComparison.OrdinalIgnoreCase))));
+
+            if (matchedScene is not null)
+            {
+                await SelectAndStageSceneAsync(matchedScene, pushIfFirstOrAuto: false);
+                StatusMessage = $"Navigated from sub-map pin '{pin.Label}' → '{matchedScene.Name}'.";
+                return;
+            }
+        }
+
+        if (_stagedScene.IsDcvttScene && _stagedScene.DcvttManifest?.Canvas is { } c)
+        {
+            if (!string.IsNullOrEmpty(pin.LevelId) && _stagedScene.DmActiveFloor?.Id != pin.LevelId)
+            {
+                await _stagedScene.SelectFloorAsync(pin.LevelId, affectDm: true, affectTv: _stagedScene.SyncTvFloor);
+            }
+
+            double scaleX = _stagedScene.PixelWidth / Math.Max(0.0001, c.WidthCells);
+            double scaleY = _stagedScene.PixelHeight / Math.Max(0.0001, c.HeightCells);
+            DmCamera = DmCamera with { CenterMapX = pin.X * scaleX, CenterMapY = pin.Y * scaleY };
+            StatusMessage = $"Sub-Map Pin: '{pin.Label}'{(string.IsNullOrWhiteSpace(pin.Notes) ? "" : $" — {pin.Notes}")}";
+        }
+    }
+
+    private static string Capitalize(string raw) =>
+        string.IsNullOrEmpty(raw) ? raw : char.ToUpperInvariant(raw[0]) + raw[1..];
+
+    #endregion
 
     public void DeleteToken(TokenMarkerModel tok)
     {
@@ -1587,22 +2408,47 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanRedo));
     }
 
-    public void RequestViewportRepaint() => ViewportRepaintRequested?.Invoke(this, EventArgs.Empty);
-
-    private SceneViewModel AttachSceneViewModel(MapScene model, LoadedMapAsset? preloaded = null)
+    public void RequestViewportRepaint(ViewportRepaintTarget target = ViewportRepaintTarget.Both)
     {
-        var svm = new SceneViewModel(model, preloaded)
+        if ((target & ViewportRepaintTarget.Tv) != 0)
+        {
+            RefreshTvVisibilityBannerState();
+        }
+        ViewportRepaintRequested?.Invoke(this, target);
+    }
+
+    private SceneViewModel AttachSceneViewModel(
+        MapScene model,
+        LoadedMapAsset? preloaded = null,
+        DcvttArchiveSummary? dcvttSummary = null)
+    {
+        var svm = new SceneViewModel(model, preloaded, dcvttSummary)
         {
             IsTvPowerOn = _isPlayerWindowOpen
         };
-        svm.VisualContentInvalidated += (_, _) => RequestViewportRepaint();
+        svm.ApplyPerformanceBudget(_activePerformanceBudget, EffectiveMaxPlateDimension);
+        svm.VisualContentInvalidated += (_, target) => RequestViewportRepaint(target);
         foreach (var t in svm.Tokens) t.PropertyChanged += (_, _) => RequestViewportRepaint();
         foreach (var a in svm.AoeTemplates) a.PropertyChanged += (_, _) => RequestViewportRepaint();
-        foreach (var p in svm.DmPins) p.PropertyChanged += (_, _) => RequestViewportRepaint();
+        foreach (var p in svm.DmPins) p.PropertyChanged += (_, _) =>
+        {
+            if (ReferenceEquals(SelectedDmPin, p)) RebuildSelectedPinWikiLinks();
+            RequestViewportRepaint();
+        };
         return svm;
     }
 
     private void OnSceneHistoryChanged(object? sender, EventArgs e) => NotifyUndoRedoChanged();
+
+    private void OnStagedScenePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SceneViewModel.HasActiveLightingPresets)
+            or nameof(SceneViewModel.IsDynamicLightingEnabled)
+            or nameof(SceneViewModel.IsDcvttScene))
+        {
+            OnPropertyChanged(nameof(IsAmbientTopRightVisible));
+        }
+    }
 
     private void CleanupInactiveScenes()
     {

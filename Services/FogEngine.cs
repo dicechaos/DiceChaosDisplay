@@ -27,32 +27,42 @@ public sealed class FogEngine
 
     private readonly Stack<byte[]> _undoStack = new();
     private readonly Stack<byte[]> _redoStack = new();
+    private readonly byte[] _alphaScratch;
 
     private Point _lastStrokeMaskPt;
     private bool _isStrokeActive;
+    private bool _isCompletelyHidden = true;
+    private FogPaintOperation _lastBrushOp = FogPaintOperation.Reveal;
 
     public WriteableBitmap FogBitmap { get; }
 
     public int MaskWidth => _maskWidth;
     public int MaskHeight => _maskHeight;
+    public bool IsCompletelyHidden => _isCompletelyHidden;
     public bool CanUndo => _undoStack.Count > 0;
     public bool CanRedo => _redoStack.Count > 0;
 
     public event EventHandler? UndoRedoStateChanged;
 
-    public FogEngine(int mapPixelWidth, int mapPixelHeight, string? initialPngBase64 = null)
+    public FogEngine(
+        int mapPixelWidth,
+        int mapPixelHeight,
+        string? initialPngBase64 = null,
+        int maxMaskDimension = MaxMaskDimension)
     {
         _mapPixelWidth = Math.Max(1, mapPixelWidth);
         _mapPixelHeight = Math.Max(1, mapPixelHeight);
 
+        int effectiveMaxDim = Math.Clamp(maxMaskDimension, 256, MaxMaskDimension);
         double ratio = Math.Min(
             1.0,
-            Math.Min((double)MaxMaskDimension / _mapPixelWidth, (double)MaxMaskDimension / _mapPixelHeight));
+            Math.Min((double)effectiveMaxDim / _mapPixelWidth, (double)effectiveMaxDim / _mapPixelHeight));
 
         _maskWidth = Math.Max(1, (int)Math.Round(_mapPixelWidth * ratio));
         _maskHeight = Math.Max(1, (int)Math.Round(_mapPixelHeight * ratio));
         _scaleX = (double)_maskWidth / _mapPixelWidth;
         _scaleY = (double)_maskHeight / _mapPixelHeight;
+        _alphaScratch = new byte[_maskWidth * _maskHeight];
 
         FogBitmap = new WriteableBitmap(_maskWidth, _maskHeight, 96.0, 96.0, PixelFormats.Pbgra32, null);
 
@@ -76,10 +86,41 @@ public sealed class FogEngine
         FillInternal(revealed: false);
     }
 
+    public void ApplyFloodMask(FloodRegionMask mask, FogPaintOperation op, double softnessFraction = 0.12, bool recordUndo = true)
+    {
+        if (recordUndo) PushUndoSnapshot();
+
+        float sigma = Math.Clamp((float)(softnessFraction * 4.5), 0.0f, 3.0f);
+        SKBlendMode blend = op == FogPaintOperation.Reveal ? SKBlendMode.DstOut : SKBlendMode.SrcOver;
+
+        FogBitmap.Lock();
+        try
+        {
+            using var surface = CreateBackBufferSurface();
+            WallAwareFogService.DrawMaskToCanvas(surface.Canvas, mask, _maskWidth, _maskHeight, blend, sigma);
+            FogBitmap.AddDirtyRect(new Int32Rect(0, 0, _maskWidth, _maskHeight));
+        }
+        finally
+        {
+            FogBitmap.Unlock();
+        }
+
+        RecomputeIsCompletelyHidden();
+    }
+
+    public void ApplyExteriorReveal(FloodRegionMask exteriorMask, double softnessFraction = 0.12)
+    {
+        PushUndoSnapshot();
+        FillInternal(revealed: false);
+        ApplyFloodMask(exteriorMask, FogPaintOperation.Reveal, softnessFraction, recordUndo: false);
+    }
+
     public void BeginBrushStroke(Point mapPoint, double mapBrushRadius, FogPaintOperation op, double softnessFraction)
     {
         PushUndoSnapshot();
         _isStrokeActive = true;
+        _lastBrushOp = op;
+        if (op == FogPaintOperation.Reveal) _isCompletelyHidden = false;
         _lastStrokeMaskPt = ToMaskPoint(mapPoint);
         DrawBrushSegment(_lastStrokeMaskPt, _lastStrokeMaskPt, mapBrushRadius, op, softnessFraction);
     }
@@ -99,6 +140,10 @@ public sealed class FogEngine
     public void EndBrushStroke()
     {
         _isStrokeActive = false;
+        if (_lastBrushOp == FogPaintOperation.Hide)
+        {
+            RecomputeIsCompletelyHidden();
+        }
     }
 
     public void ApplyRectangle(Rect mapRect, FogPaintOperation op, double softnessFraction = 0.0)
@@ -125,6 +170,9 @@ public sealed class FogEngine
         {
             FogBitmap.Unlock();
         }
+
+        if (op == FogPaintOperation.Reveal) _isCompletelyHidden = false;
+        else RecomputeIsCompletelyHidden();
     }
 
     public void ApplyPolygon(IReadOnlyList<Point2D> mapPoints, FogPaintOperation op, double softnessFraction = 0.0, bool recordUndo = true)
@@ -166,6 +214,9 @@ public sealed class FogEngine
         {
             FogBitmap.Unlock();
         }
+
+        if (op == FogPaintOperation.Reveal) _isCompletelyHidden = false;
+        else RecomputeIsCompletelyHidden();
     }
 
     public bool Undo()
@@ -249,6 +300,7 @@ public sealed class FogEngine
             {
                 FogBitmap.Unlock();
             }
+            RecomputeIsCompletelyHidden();
             return true;
         }
         catch
@@ -275,7 +327,7 @@ public sealed class FogEngine
 
     private unsafe byte[] CaptureCompressedAlpha()
     {
-        byte[] alpha = new byte[_maskWidth * _maskHeight];
+        byte[] alpha = _alphaScratch;
         FogBitmap.Lock();
         try
         {
@@ -306,7 +358,7 @@ public sealed class FogEngine
 
     private unsafe void RestoreCompressedAlpha(byte[] compressed)
     {
-        byte[] alpha = new byte[_maskWidth * _maskHeight];
+        byte[] alpha = _alphaScratch;
         using (var ms = new MemoryStream(compressed))
         using (var brotli = new BrotliStream(ms, CompressionMode.Decompress))
         {
@@ -325,17 +377,47 @@ public sealed class FogEngine
             byte* basePtr = (byte*)FogBitmap.BackBuffer.ToPointer();
             int stride = FogBitmap.BackBufferStride;
             int idx = 0;
+            bool allOpaque = true;
             for (int y = 0; y < _maskHeight; y++)
             {
                 uint* row = (uint*)(basePtr + y * stride);
                 for (int x = 0; x < _maskWidth; x++)
                 {
                     uint a = alpha[idx++];
+                    if (a < 250) allOpaque = false;
                     // Premultiplied black (B=0, G=0, R=0, A=a) in little-endian BGRA32 is (a << 24)
                     row[x] = a << 24;
                 }
             }
+            _isCompletelyHidden = allOpaque;
             FogBitmap.AddDirtyRect(new Int32Rect(0, 0, _maskWidth, _maskHeight));
+        }
+        finally
+        {
+            FogBitmap.Unlock();
+        }
+    }
+
+    private unsafe void RecomputeIsCompletelyHidden()
+    {
+        FogBitmap.Lock();
+        try
+        {
+            byte* basePtr = (byte*)FogBitmap.BackBuffer.ToPointer();
+            int stride = FogBitmap.BackBufferStride;
+            for (int y = 0; y < _maskHeight; y++)
+            {
+                byte* row = basePtr + y * stride;
+                for (int x = 0; x < _maskWidth; x++)
+                {
+                    if (row[x * 4 + 3] < 250)
+                    {
+                        _isCompletelyHidden = false;
+                        return;
+                    }
+                }
+            }
+            _isCompletelyHidden = true;
         }
         finally
         {
@@ -346,6 +428,7 @@ public sealed class FogEngine
     private unsafe void FillInternal(bool revealed)
     {
         uint pixelValue = revealed ? 0x00000000u : 0xFF000000u;
+        _isCompletelyHidden = !revealed;
         FogBitmap.Lock();
         try
         {

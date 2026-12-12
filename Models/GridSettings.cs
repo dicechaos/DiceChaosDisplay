@@ -15,6 +15,7 @@ public sealed class GridSettings : ObservableObject
     private double _opacity = 0.35;
     private double _lineThickness = 1.5;
     private double _feetPerCell = 5.0;
+    private string _cellScaleUnit = "ft";
     private DiagonalRule _diagonalRule = DiagonalRule.Standard5e_5_5_5;
 
     public bool IsVisible
@@ -71,6 +72,12 @@ public sealed class GridSettings : ObservableObject
         set => SetProperty(ref _feetPerCell, Math.Max(1.0, value));
     }
 
+    public string CellScaleUnit
+    {
+        get => _cellScaleUnit;
+        set => SetProperty(ref _cellScaleUnit, string.IsNullOrWhiteSpace(value) ? "ft" : value);
+    }
+
     public DiagonalRule DiagonalRule
     {
         get => _diagonalRule;
@@ -88,6 +95,7 @@ public sealed class GridSettings : ObservableObject
         Opacity = Opacity,
         LineThickness = LineThickness,
         FeetPerCell = FeetPerCell,
+        CellScaleUnit = CellScaleUnit,
         DiagonalRule = DiagonalRule
     };
 }

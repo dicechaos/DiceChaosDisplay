@@ -1,10 +1,14 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using DiceChaosDisplay.Models;
+using DiceChaosDisplay.Services;
 using DiceChaosDisplay.ViewModels;
 using DiceChaosDisplay.Views;
 using Microsoft.Win32;
@@ -16,6 +20,7 @@ public partial class MainWindow : Window
     private readonly MainViewModel _viewModel;
     private PlayerWindow? _playerWindow;
     private bool _isDmFullscreen;
+    private bool _isExitConfirmed;
     private WindowState _prevDmWindowState = WindowState.Normal;
     private WindowStyle _prevDmWindowStyle = WindowStyle.SingleBorderWindow;
 
@@ -27,17 +32,85 @@ public partial class MainWindow : Window
 
         Loaded += MainWindow_Loaded;
         Closed += MainWindow_Closed;
+        SizeChanged += MainWindow_SizeChanged;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.IsTouchMode))
+        {
+            UpdateResponsiveBrandBadge();
+        }
     }
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         SystemEvents.DisplaySettingsChanged += OnSystemDisplaySettingsChanged;
         _viewModel.SyncOfflineTvViewportSizeFromMonitor();
+        UpdateResponsiveBrandBadge();
+
+        GitHubUpdateService.CleanupResidualUpdateFiles();
+        if (GitHubUpdateService.ConsumeLastUpdateError() is { } updateErr)
+        {
+            _viewModel.StatusMessage = $"Previous update did not complete cleanly — check Help → Check for Updates ({updateErr.Split('\n')[0]}).";
+        }
+
+        _ = RunStartupUpdateCheckAsync();
+    }
+
+    private void MainWindow_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateResponsiveBrandBadge();
+
+    private void UpdateResponsiveBrandBadge()
+    {
+        double w = ActualWidth > 0 ? ActualWidth : Width;
+        double threshold = _viewModel.IsTouchMode ? 1460.0 : 1340.0;
+        BrandBadgeText.Text = w < threshold ? "DICE CHAOS" : "DICE CHAOS DISPLAY";
+    }
+
+    private void BrandLogo_Click(object sender, RoutedEventArgs e)
+    {
+        var prompt = new CampaignPromptDialog(
+            title: "Visit Dice Chaos",
+            headline: "Open dicechaos.com in your browser?",
+            body: "This will open https://dicechaos.com in your default web browser.",
+            showSaveOption: false,
+            discardButtonLabel: "🌐 Open Website",
+            cancelButtonLabel: "Cancel",
+            usePositivePrimaryStyle: true)
+        {
+            Owner = this
+        };
+
+        prompt.ShowDialog();
+        if (prompt.Choice == CampaignPromptChoice.DiscardAndContinue)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("https://dicechaos.com") { UseShellExecute = true });
+            }
+            catch { }
+        }
+    }
+
+    private async Task RunStartupUpdateCheckAsync()
+    {
+        try
+        {
+            await Task.Delay(2500);
+            if (!IsLoaded) return;
+            await _viewModel.CheckForUpdatesBackgroundAsync();
+        }
+        catch
+        {
+            // Never interrupt tabletop startup on offline laptops
+        }
     }
 
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
         SystemEvents.DisplaySettingsChanged -= OnSystemDisplaySettingsChanged;
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
     }
 
     private void OnSystemDisplaySettingsChanged(object? sender, EventArgs e)
@@ -56,19 +129,18 @@ public partial class MainWindow : Window
 
     private async void NewCampaign_Click(object sender, RoutedEventArgs e)
     {
-        if (!ConfirmDiscardUnsavedIfNeeded()) return;
+        if (!await ConfirmUnsavedChangesAsync("starting a new campaign")) return;
         _viewModel.NewCampaign();
-        await Task.CompletedTask;
     }
 
     private async void OpenCampaign_Click(object sender, RoutedEventArgs e)
     {
-        if (!ConfirmDiscardUnsavedIfNeeded()) return;
+        if (!await ConfirmUnsavedChangesAsync("opening another campaign")) return;
 
         var dlg = new OpenFileDialog
         {
-            Title = "Open DiceChaos Campaign",
-            Filter = "DiceChaos Campaign (*.dicechaos)|*.dicechaos|All files (*.*)|*.*"
+            Title = "Open Dice Chaos Display Campaign",
+            Filter = "Dice Chaos Campaign (*.dicechaos)|*.dicechaos|All files (*.*)|*.*"
         };
         if (dlg.ShowDialog(this) == true)
         {
@@ -97,7 +169,7 @@ public partial class MainWindow : Window
             };
             item.Click += async (_, _) =>
             {
-                if (!ConfirmDiscardUnsavedIfNeeded()) return;
+                if (!await ConfirmUnsavedChangesAsync("opening another campaign")) return;
                 await LoadCampaignSafeAsync(captured);
             };
             RecentCampaignsMenu.Items.Add(item);
@@ -131,12 +203,18 @@ public partial class MainWindow : Window
         string? path = forceSaveAs ? null : _viewModel.CurrentCampaignFilePath;
         if (string.IsNullOrWhiteSpace(path))
         {
+            string safeBaseName = string.Concat(
+                (_viewModel.CampaignName ?? "Untitled Campaign")
+                    .Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries))
+                .Trim();
+            if (string.IsNullOrWhiteSpace(safeBaseName)) safeBaseName = "Untitled Campaign";
+
             var dlg = new SaveFileDialog
             {
-                Title = "Save DiceChaos Campaign",
-                FileName = $"{_viewModel.CampaignName}.dicechaos",
+                Title = "Save Dice Chaos Display Campaign",
+                FileName = $"{safeBaseName}.dicechaos",
                 DefaultExt = ".dicechaos",
-                Filter = "DiceChaos Campaign (*.dicechaos)|*.dicechaos"
+                Filter = "Dice Chaos Campaign (*.dicechaos)|*.dicechaos"
             };
             if (dlg.ShowDialog(this) != true) return false;
             path = dlg.FileName;
@@ -164,9 +242,9 @@ public partial class MainWindow : Window
     {
         var dlg = new OpenFileDialog
         {
-            Title = "Add Battlemaps, Universal VTT (.dd2vtt/.uvtt), or Animated Video Maps",
+            Title = "Add .dcvtt Multi-Floor Bundle, Battlemaps, Universal VTT (.dd2vtt/.uvtt), or Video Maps",
             Multiselect = true,
-            Filter = "All Supported Maps (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.dd2vtt;*.uvtt;*.df2vtt;*.mp4;*.webm;*.mkv)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.dd2vtt;*.uvtt;*.df2vtt;*.mp4;*.webm;*.mkv|Static Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|Universal VTT (*.dd2vtt;*.uvtt;*.df2vtt)|*.dd2vtt;*.uvtt;*.df2vtt|Video Maps (*.mp4;*.webm;*.mkv)|*.mp4;*.webm;*.mkv|All Files (*.*)|*.*"
+            Filter = "All Supported Maps (*.dcvtt;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.dd2vtt;*.uvtt;*.df2vtt;*.mp4;*.webm;*.mkv)|*.dcvtt;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.dd2vtt;*.uvtt;*.df2vtt;*.mp4;*.webm;*.mkv|Dice Chaos Multi-Floor VTT (*.dcvtt)|*.dcvtt|Static Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|Universal VTT (*.dd2vtt;*.uvtt;*.df2vtt)|*.dd2vtt;*.uvtt;*.df2vtt|Video Maps (*.mp4;*.webm;*.mkv)|*.mp4;*.webm;*.mkv|All Files (*.*)|*.*"
         };
 
         if (dlg.ShowDialog(this) == true)
@@ -274,7 +352,7 @@ public partial class MainWindow : Window
         var campaignFile = files.FirstOrDefault(f => Path.GetExtension(f).Equals(".dicechaos", StringComparison.OrdinalIgnoreCase));
         if (campaignFile is not null)
         {
-            if (ConfirmDiscardUnsavedIfNeeded())
+            if (await ConfirmUnsavedChangesAsync("opening that campaign"))
                 await LoadCampaignSafeAsync(campaignFile);
             return;
         }
@@ -326,7 +404,7 @@ public partial class MainWindow : Window
 
         if (_viewModel.IsPlayerWindowPreviewMode)
         {
-            _viewModel.StatusMessage = "Player TV opened in Floating Preview (same screen as DM Studio) — select/connect a 2nd display for fullscreen, or press F12 / Esc to close.";
+            _viewModel.StatusMessage = "Player TV opened in Floating Preview (same screen as Dice Chaos Display) — select/connect a 2nd display for fullscreen, or press F12 / Esc to close.";
         }
         else
         {
@@ -475,6 +553,15 @@ public partial class MainWindow : Window
     #region View, Camera, Focus Mode & Shortcuts Window
 
     private void ToggleFocusMode_Click(object sender, RoutedEventArgs e) => _viewModel.ToggleFocusMode();
+
+    private void SetPerformanceMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string raw } &&
+            Enum.TryParse<Services.PerformanceMode>(raw, ignoreCase: true, out var mode))
+        {
+            _viewModel.SetPerformanceMode(mode, persist: true);
+        }
+    }
     private void ToggleRightInspector_Click(object sender, RoutedEventArgs e) => _viewModel.IsRightInspectorExpanded = !_viewModel.IsRightInspectorExpanded;
     private void ToggleSceneStrip_Click(object sender, RoutedEventArgs e) => _viewModel.IsSceneStripExpanded = !_viewModel.IsSceneStripExpanded;
 
@@ -509,6 +596,91 @@ public partial class MainWindow : Window
         dlg.ShowDialog();
     }
 
+    private async void CheckForUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        await OpenUpdateDialogAndApplyAsync(preloadedRelease: null);
+    }
+
+    private async void OpenAvailableUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        await OpenUpdateDialogAndApplyAsync(preloadedRelease: _viewModel.AvailableUpdateRelease);
+    }
+
+    private void OpenGitHubReleases_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(GitHubUpdateService.ReleasesPageUrl) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private async Task OpenUpdateDialogAndApplyAsync(GitHubReleaseInfo? preloadedRelease)
+    {
+        var dlg = new UpdateDialog(
+            includePrereleases: _viewModel.IncludePrereleaseUpdates,
+            preloadedRelease: preloadedRelease,
+            onIncludeBetaChanged: includeBeta => _viewModel.IncludePrereleaseUpdates = includeBeta)
+        {
+            Owner = this
+        };
+
+        dlg.ShowDialog();
+
+        if (!string.IsNullOrWhiteSpace(dlg.SkippedVersionTag))
+        {
+            _viewModel.SkipUpdateVersion(dlg.SkippedVersionTag);
+            return;
+        }
+
+        if (dlg.LastCheckResult?.Status == UpdateCheckStatus.UpdateAvailable)
+        {
+            _viewModel.AvailableUpdateRelease = dlg.LastCheckResult.AvailableRelease;
+        }
+        else if (dlg.LastCheckResult?.Status == UpdateCheckStatus.UpToDate)
+        {
+            _viewModel.AvailableUpdateRelease = null;
+        }
+
+        if (dlg.ReadyStagedUpdate is not { } staged)
+            return;
+
+        if (GitHubUpdateService.IsRunningFromDevBuildDirectory())
+        {
+            var devRes = MessageBox.Show(
+                this,
+                "You appear to be running Dice Chaos Display from a local developer build folder (bin\\Debug or bin\\Release).\n\nOverwrite this build folder with the downloaded GitHub release anyway?",
+                "Developer Build Folder Detected",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (devRes != MessageBoxResult.Yes)
+                return;
+        }
+
+        if (!await ConfirmUnsavedChangesAsync("installing the update and restarting"))
+            return;
+
+        try
+        {
+            GitHubUpdateService.LaunchStagedUpdateInstaller(staged);
+            _isExitConfirmed = true;
+            Close();
+        }
+        catch (Win32Exception)
+        {
+            _viewModel.StatusMessage = "Update installation canceled (administrator permission denied for read-only install folder).";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                $"Could not launch update installer:\n{ex.Message}",
+                "Update Error",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+    }
+
     #endregion
 
     #region Unified Undo/Redo, Fog, Tactical & Media Handlers
@@ -516,6 +688,7 @@ public partial class MainWindow : Window
     private void Undo_Click(object sender, RoutedEventArgs e) => _viewModel.Undo();
     private void Redo_Click(object sender, RoutedEventArgs e) => _viewModel.Redo();
     private void RevealAll_Click(object sender, RoutedEventArgs e) => _viewModel.RevealAllFog();
+    private void RevealExteriorFog_Click(object sender, RoutedEventArgs e) => _viewModel.RevealExteriorFog();
     private void HideAll_Click(object sender, RoutedEventArgs e) => _viewModel.HideAllFog();
 
     private void ClearPencil_Click(object sender, RoutedEventArgs e) => _viewModel.ClearPencilDrawings();
@@ -614,6 +787,181 @@ public partial class MainWindow : Window
     }
 
     private void DeleteSelected_Click(object sender, RoutedEventArgs e) => _viewModel.DeleteSelectedElement();
+
+    private async void DcvttFloorButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: DcvttFloorRuntime floor })
+        {
+            await _viewModel.SelectDcvttFloorAsync(floor);
+        }
+    }
+
+    private void CopyReadAloud_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.SelectedDmPin is { HasReadAloud: true } pin)
+        {
+            Clipboard.SetText(pin.ReadAloud);
+            _viewModel.StatusMessage = $"Copied Read-Aloud box text from {pin.Code} '{pin.Title}'.";
+        }
+    }
+
+    private async void WikiLinkChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: WikiLinkChip chip })
+        {
+            await _viewModel.JumpToWikiLinkTargetAsync(chip.Target);
+        }
+    }
+
+    private async void WorldLabelJump_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: DcvttWorldLabel label })
+        {
+            await _viewModel.JumpToWorldLabelAsync(label);
+        }
+    }
+
+    private async void WorldSubMapPinJump_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: DcvttSubMapPin subPin })
+        {
+            await _viewModel.JumpToWorldSubMapPinAsync(subPin);
+        }
+    }
+
+    private void UnblackoutTv_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.IsTvBlackedOut = false;
+    }
+
+    private void EnableLosFog_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.StagedScene is { IsDcvttScene: true } scene)
+        {
+            scene.UseDynamicLosFog = true;
+            _viewModel.StatusMessage = "Dynamic Line-of-Sight Fog enabled — lit rooms & open doorways revealed on TV.";
+        }
+    }
+
+    private void SelectFogBrush_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.ActiveTool = DmToolMode.FogBrush;
+        _viewModel.FogOperation = FogPaintOperation.Reveal;
+        _viewModel.StatusMessage = "Fog Brush active — Left-drag on the map to reveal rooms for Player TV.";
+    }
+
+    private void SelectToolTag_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string tag } && Enum.TryParse<DmToolMode>(tag, out var mode))
+        {
+            _viewModel.ActiveTool = mode;
+        }
+    }
+
+    private void OpenAllFloorDoors_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.StagedScene is { } scene)
+        {
+            _viewModel.SetAllFloorPortalsClosed(scene, closed: false);
+        }
+    }
+
+    private void CloseAllFloorDoors_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.StagedScene is { } scene)
+        {
+            _viewModel.SetAllFloorPortalsClosed(scene, closed: true);
+        }
+    }
+
+    private void ToggleFlrRailCollapsed_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.IsFlrRailCollapsed = !_viewModel.IsFlrRailCollapsed;
+    }
+
+    private void JumpToTvCalibrationTab_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.IsRightInspectorExpanded = true;
+        InspectorTabControl.SelectedIndex = 3; // "TV & 1\"" tab
+    }
+
+    private void BrushSizeStep_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string s } && double.TryParse(s, CultureInfo.InvariantCulture, out double factor))
+        {
+            _viewModel.NudgeFogBrushRadius(factor);
+        }
+    }
+
+    private void RotateAoeStep_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string s } && double.TryParse(s, CultureInfo.InvariantCulture, out double deltaDeg))
+        {
+            _viewModel.RotateSelectedAoeBy(deltaDeg);
+        }
+    }
+
+    private void TokenPresetsMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement anchor) return;
+
+        var menu = new ContextMenu
+        {
+            PlacementTarget = anchor,
+            Placement = PlacementMode.Bottom
+        };
+
+        foreach (var (key, label) in new[]
+        {
+            ("GlowOnly", "◯ Glow Only (No Label)"),
+            ("Concentrating", "● Concentrating (Cyan)"),
+            ("Bloodied", "● Bloodied (Crimson)"),
+            ("Blessed", "● Blessed (Gold)"),
+            ("Hexed", "● Hexed / Hunter's Mark (Purple)"),
+            ("Poisoned", "● Poisoned (Emerald)"),
+            ("Prone", "● Prone (Amber)"),
+            ("Aura10", "◎ 10ft Aura (Gold)"),
+            ("Aura15", "◎ 15ft Spirit Aura (Aqua)")
+        })
+        {
+            string captured = key;
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) =>
+            {
+                _viewModel.ApplyConditionPreset(captured);
+                _viewModel.ActiveTool = DmToolMode.PlaceToken;
+            };
+            menu.Items.Add(item);
+        }
+
+        menu.IsOpen = true;
+    }
+
+    private void SceneCardMenuButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement btn) return;
+        DependencyObject? cur = btn;
+        while (cur is not null)
+        {
+            if (cur is FrameworkElement { ContextMenu: { } ctx } card)
+            {
+                ctx.DataContext = card.DataContext;
+                ctx.PlacementTarget = btn;
+                ctx.Placement = PlacementMode.Top;
+                ctx.IsOpen = true;
+                e.Handled = true;
+                return;
+            }
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+    }
+
+    private void FinishPolygonDraft_Click(object sender, RoutedEventArgs e) => _viewModel.TriggerFinishPolygonDraft();
+    private void UndoPolygonPoint_Click(object sender, RoutedEventArgs e) => _viewModel.TriggerUndoPolygonDraftPoint();
+    private void CancelPolygonDraft_Click(object sender, RoutedEventArgs e) => _viewModel.TriggerCancelPolygonDraft();
+
+    private async void StepFloorUp_Click(object sender, RoutedEventArgs e) => await _viewModel.StepActiveFloorAsync(+1);
+    private async void StepFloorDown_Click(object sender, RoutedEventArgs e) => await _viewModel.StepActiveFloorAsync(-1);
 
     private void Start3x3GridAlign_Click(object sender, RoutedEventArgs e)
     {
@@ -757,40 +1105,121 @@ public partial class MainWindow : Window
                 case Key.Tab: _viewModel.ToggleFocusMode(); e.Handled = true; break;
                 case Key.F1: OpenShortcuts_Click(this, new RoutedEventArgs()); e.Handled = true; break;
                 case Key.F11: ToggleDmFullscreen(); e.Handled = true; break;
+                case Key.PageUp:
+                    if (_viewModel.StagedScene?.IsMultiFloor == true)
+                    {
+                        e.Handled = true;
+                        await _viewModel.StepActiveFloorAsync(+1);
+                    }
+                    break;
+                case Key.PageDown:
+                    if (_viewModel.StagedScene?.IsMultiFloor == true)
+                    {
+                        e.Handled = true;
+                        await _viewModel.StepActiveFloorAsync(-1);
+                    }
+                    break;
             }
         }
     }
 
-    private bool ConfirmDiscardUnsavedIfNeeded()
+    private async Task<bool> ConfirmUnsavedChangesAsync(string actionDescription)
     {
         if (!_viewModel.HasUnsavedChanges) return true;
-        var res = MessageBox.Show(
-            this,
-            "You have unsaved changes in the current campaign. Continue without saving?",
-            "Unsaved Changes",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
-        return res == MessageBoxResult.Yes;
+
+        string name = string.IsNullOrWhiteSpace(_viewModel.CampaignName)
+            ? "Untitled Campaign"
+            : _viewModel.CampaignName;
+
+        var dialog = new CampaignPromptDialog(
+            title: "Unsaved Campaign Changes",
+            headline: $"Save changes to '{name}'?",
+            body: $"You have unsaved campaign changes. Save your campaign before {actionDescription}?",
+            showSaveOption: true,
+            saveButtonLabel: "💾 Save First",
+            discardButtonLabel: "Don't Save",
+            cancelButtonLabel: "Cancel")
+        {
+            Owner = this
+        };
+
+        dialog.ShowDialog();
+
+        return dialog.Choice switch
+        {
+            CampaignPromptChoice.SaveAndContinue => await SaveCampaignInteractiveAsync(forceSaveAs: false),
+            CampaignPromptChoice.DiscardAndContinue => true,
+            _ => false
+        };
     }
 
     private void Window_Closing(object sender, CancelEventArgs e)
     {
-        string tvSuffix = _viewModel.IsPlayerWindowOpen ? " and close the TV display" : "";
-        string prompt = _viewModel.HasUnsavedChanges
-            ? $"You have unsaved campaign changes.\nAre you sure you want to exit DiceChaos{tvSuffix}?"
-            : $"Are you sure you want to exit DiceChaos{tvSuffix}?";
-
-        var result = MessageBox.Show(
-            this,
-            prompt,
-            "Confirm Exit",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-
-        if (result == MessageBoxResult.No)
+        if (!_isExitConfirmed)
         {
-            e.Cancel = true;
-            return;
+            string tvSuffix = _viewModel.IsPlayerWindowOpen
+                ? " This will also turn off the Player TV display."
+                : "";
+
+            CampaignPromptDialog dialog;
+            if (_viewModel.HasUnsavedChanges)
+            {
+                string name = string.IsNullOrWhiteSpace(_viewModel.CampaignName)
+                    ? "Untitled Campaign"
+                    : _viewModel.CampaignName;
+
+                dialog = new CampaignPromptDialog(
+                    title: "Confirm Exit",
+                    headline: $"Save changes to '{name}' before exiting?",
+                    body: $"You have unsaved campaign changes (fog progress, doors, pins, or scenes).{tvSuffix}",
+                    showSaveOption: true,
+                    saveButtonLabel: "💾 Save & Exit",
+                    discardButtonLabel: "Exit Without Saving",
+                    cancelButtonLabel: "Cancel")
+                {
+                    Owner = this
+                };
+            }
+            else
+            {
+                dialog = new CampaignPromptDialog(
+                    title: "Confirm Exit",
+                    headline: "Exit Dice Chaos Display?",
+                    body: _viewModel.IsPlayerWindowOpen
+                        ? "This will close Dice Chaos Display and turn off the Player TV display."
+                        : "Are you sure you want to exit Dice Chaos Display?",
+                    showSaveOption: false,
+                    discardButtonLabel: "Exit Dice Chaos Display",
+                    cancelButtonLabel: "Cancel")
+                {
+                    Owner = this
+                };
+            }
+
+            dialog.ShowDialog();
+
+            if (dialog.Choice == CampaignPromptChoice.Cancel)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            if (dialog.Choice == CampaignPromptChoice.SaveAndContinue)
+            {
+                // Cancel synchronous close, complete async save safely on UI thread, then re-close if saved!
+                e.Cancel = true;
+                _ = Dispatcher.InvokeAsync(async () =>
+                {
+                    if (await SaveCampaignInteractiveAsync(forceSaveAs: false))
+                    {
+                        _isExitConfirmed = true;
+                        Close();
+                    }
+                });
+                return;
+            }
+
+            _isExitConfirmed = true;
         }
 
         ClosePlayerWindow();

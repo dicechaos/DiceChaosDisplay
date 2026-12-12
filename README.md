@@ -5,7 +5,7 @@
 <h1 align="center">Dice Chaos Display</h1>
 
 <p align="center">
-  <strong>Offline 4K/8K Battlemap Studio, True 1-Inch Physical Miniature Calibration &amp; Zero-Spoiler 2nd-Screen Tabletop TV Display</strong>
+  <strong>Offline 4K/8K Battlemap Controller, True 1-Inch Physical Miniature Calibration &amp; Zero-Spoiler 2nd-Screen Tabletop TV Display</strong>
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
 
 ---
 
-**Dice Chaos Display** is a free, open-source (**GPL-3.0**), local-first Windows desktop studio built by **[Dice Chaos](https://dicechaos.com)** for Dungeon Masters, Game Masters, and in-person tabletop groups who love rolling real handcrafted polyhedral dice and moving real physical miniatures around the table. Pair a private **DM Studio** screen with a borderless **Player TV Display** to run 4K/8K battlemaps, looping video scenes, sub-millisecond feathered Fog of War, 1-click dungeon room reveals, and exact **1.00-inch (`25.4 mm`) physical miniature scaling** at locked 60 FPS—with zero browser lag, zero accounts, and zero subscriptions.
+**Dice Chaos Display** is a free, open-source (**GPL-3.0**), local-first Windows desktop application built by **[Dice Chaos](https://dicechaos.com)** for Dungeon Masters, Game Masters, and in-person tabletop groups who love rolling real handcrafted polyhedral dice and moving real physical miniatures around the table. Pair a private **DM Control Screen** with a borderless **Player TV Display** to run 4K/8K battlemaps, looping video scenes, sub-millisecond feathered Fog of War, 1-click dungeon room reveals, and exact **1.00-inch (`25.4 mm`) physical miniature scaling**—with zero browser lag, zero accounts, and zero subscriptions.
 
 > **Part of the Dice Chaos Tabletop Suite:** Built side-by-side with **[Dice Chaos Maps](https://github.com/dicechaos/DiceChaosMaps)** (free, open-source offline TTRPG battlemap & world atlas cartography studio with true 1-inch tabletop TV & `.dd2vtt` export), **[Dice Chaos Connections](https://github.com/dicechaos/DiceChaosConnections)** (offline TTRPG campaign mind-map, conspiracy board & zero-spoiler 2nd-screen lore display), and **[Dice Chaos Masters](https://github.com/dicechaos/DiceChaosMasters)** (free offline parametric 3D polyhedral dice master, matched insert blank & MSLA resin support studio). Forge custom dice masters in *Masters*, organize your NPCs and plot webs in *Connections*, paint multi-story dungeons & world atlases in *Maps*, and run them under physical miniatures and real handmade resin dice on your table TV in *Display*—or equip your party at **[dicechaos.com](https://dicechaos.com)**. Found a bug or have a feature request? [Open an issue on GitHub](https://github.com/dicechaos/DiceChaosDisplay/issues).
 
@@ -28,8 +28,9 @@
 
 ## Download & Install
 
-1. Grab the latest self-contained portable archive (`DiceChaosDisplay-v1.0.0-win-x64.zip`) from **[GitHub Releases](https://github.com/dicechaos/DiceChaosDisplay/releases/latest)**.
+1. Grab the latest self-contained portable archive (`DiceChaosDisplay-v*-win-x64.zip`) from **[GitHub Releases](https://github.com/dicechaos/DiceChaosDisplay/releases)**.
 2. Extract the `.zip` into any folder and launch **`DiceChaosDisplay.exe`**—the `.NET 10` runtime and `LibVLC` video codecs are bundled inside, so no extra installations are required.
+3. **Built-In GitHub Updates:** Use **`Help → Check for Updates...`** (or the non-blocking status-bar update badge) to download SHA-256-verified updates directly from GitHub Releases without losing local `.dicechaos` campaigns or maps.
 
 > **Windows SmartScreen Note:** Because builds are not yet signed with a commercial EV certificate, Windows may display *"Windows protected your PC"* on first launch. Click **More info** -> **Run anyway**.
 
@@ -37,9 +38,9 @@
 
 ## Key Features
 
-### Zero-Spoiler Dual-Screen DM Studio & Smart TV Toggle
+### Zero-Spoiler Dual-Screen Control & Smart TV Toggle
 - **Private Stage-and-Push Workflow (`Ctrl+Enter`):** Load maps, paint Fog of War, align grids, and drop secret trap notes privately on your DM screen (`Staged on DM Only`) before broadcasting to the table—or toggle **Auto-Push** for instant 1-click scene switching.
-- **1-Click Player TV Power Toggle (`F12`):** Turn the borderless Player TV window **ON** or **OFF** anytime via the header status pill (`TV Off` ⇄ `● TV Live` / `● TV Preview`), **`F12`**, or **`Esc`** on the TV—without stealing keyboard focus from your DM Studio.
+- **1-Click Player TV Power Toggle (`F12`):** Turn the borderless Player TV window **ON** or **OFF** anytime via the header status pill (`TV Off` ⇄ `● TV Live` / `● TV Preview`), **`F12`**, or **`Esc`** on the TV—without stealing keyboard focus from Dice Chaos Display.
 - **Smart Single-Monitor Prep Mode:** Automatically detects when you are prepping on a single laptop/desktop monitor and opens a resizable **16:9 Floating Preview Window** instead of trapping your screen behind a fullscreen overlay, then upgrades seamlessly when you plug in an HDMI TV.
 - **Spoiler-Safe Blackout & Custom Splash Art (`B`):** Instant pure pitch-black TV blackout (or custom campaign standby artwork + title banner), with automatic blackout protection if the TV is turned on before a map is pushed.
 
@@ -48,9 +49,12 @@
 - **Diagonal Presets + Live On-TV Physical Ruler:** Tap your TV's diagonal size (`32"`, `43"`, `50"`, `55"`, `65"`, or custom inches) **or** project live 1-inch calibration shapes onto the glass, set a real miniature base on the screen, and lock exact hardware PPI in seconds.
 - **Tabletop Orientation & Effortless Framing:** Rotate the Player TV output `0° / 90° / 180° / 270°` for flat-mounted table TVs, and drag the **`✥ TV VIEW`** canvas pill (or press **`C`**) to pan the TV camera from *any* active tool.
 
-### 60 FPS 4K / 8K Battlemap, Video & Universal VTT Engine
-- **Tiled 4K / 8K GPU Pyramid:** Asynchronous background decoding into frozen `2048×2048` frustum-culled GPU tiles keeps pan and zoom silky-smooth on massive 8K battlemaps—even High-DPI Map Posters exported from **[Dice Chaos Connections](https://github.com/dicechaos/DiceChaosConnections)**.
-- **Looping Video Battlemaps (`MP4` / `WEBM` / `MKV`):** Airspace-free animated battlemaps render *underneath* tactical grids, glowing miniature rings, spell AoE templates, and Fog of War, complete with Play/Pause, Mute, and Volume controls.
+### Multi-Floor `.dcvtt`, 4K / 8K Battlemaps, Video & Universal VTT Engine
+- **Native Multi-Floor `.dcvtt` (`v1.0.0`) Bundles:** Drop multi-story battlemaps and World Atlases with bottom-up alpha floor compositing, per-floor 2D raycast lighting & clickable doors/windows, spoiler-isolated DM encounter dossiers, and automatic 1-inch TV calibration.
+- **Wall-Aware Exterior Fog & Door Auto-Reveal:** 1-click **`🌤 Reveal Outside`** leaves closed buildings fogged until you click a door open (auto-revealing that room), or switch to zero-leak **`👁 Dynamic LoS`** with **`🌤 Exterior Lit`** for live door-driven room visibility.
+- **Low-End Laptop `⚡ Eco` Mode & Touchscreen Support:** Hardware-aware **`Auto` / `Balanced` / `⚡ Eco`** performance profiles preserve native 4K on 4K TVs while cutting RAM/VRAM and idle CPU (plus **`Static Lights`** for 0% idle usage), paired with 2-finger pinch/pan, long-press context menus, and live **`👆 Touch`** UI scaling.
+- **Tiled 4K / 8K GPU Pyramid:** Asynchronous background decoding into frozen `2048×2048` frustum-culled GPU tiles with automatic transparent-tile trimming keeps pan and zoom smooth on massive 8K battlemaps—even High-DPI Map Posters exported from **[Dice Chaos Connections](https://github.com/dicechaos/DiceChaosConnections)**.
+- **Looping Video Battlemaps (`MP4` / `WEBM` / `MKV`):** Airspace-free animated battlemaps render *underneath* tactical grids, glowing miniature rings, spell AoE templates, and Fog of War, with hardware-accelerated decoding, Play/Pause, Mute, and Volume controls.
 - **1-Step Universal VTT Import (`.dd2vtt` / `.uvtt` / `.df2vtt`):** Directly imports maps from **[Dice Chaos Maps](https://github.com/dicechaos/DiceChaosMaps)**, Dungeondraft, Dungeon Alchemist, and Arkenforge with automatic `PixelsPerCell` grid alignment and optional DM-only cyan wall & amber door guides.
 
 ### Sub-Millisecond Feathered Fog of War & 1-Click Dungeon Rooms
@@ -83,7 +87,7 @@
 | **`Alt+Click`** | Trigger animated Sonar Ping on DM & TV from any tool |
 | **`Ctrl+S` / `Ctrl+Shift+S`** | Save `.dicechaos` campaign / Save Campaign As… |
 | **`Ctrl+Z` / `Ctrl+Y`** | Unified Undo / Redo (Fog, Rooms, AoEs, Rings, Sketches, Pins) |
-| **`Tab` / `F11` / `F1`** | Focus Mode (hide sidebars) / Fullscreen DM Studio / Cheat-Sheet |
+| **`Tab` / `F11` / `F1`** | Focus Mode (hide sidebars) / Fullscreen Window / Cheat-Sheet |
 
 ---
 
@@ -95,7 +99,7 @@ Requires the **[.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0
 # Run automated unit & 8K stress tests
 dotnet test Tests\DiceChaosDisplay.Tests.csproj
 
-# Launch Release DM Studio locally
+# Launch Release build locally
 dotnet run --project DiceChaosDisplay.csproj -c Release
 
 # Package self-contained Windows x64 release folder

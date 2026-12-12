@@ -1,17 +1,38 @@
+using System.Collections.Concurrent;
 using System.Windows;
 using System.Windows.Media;
 using DiceChaosDisplay.Models;
 
 namespace DiceChaosDisplay.Controls;
 
+public sealed class GridGeometryCache
+{
+    public GridType GridType;
+    public double PixelsPerCell;
+    public double OffsetX;
+    public double OffsetY;
+    public string ColorHex = "";
+    public double Opacity;
+    public double LineThickness;
+    public int ZoomBucket;
+    public Rect ClipRect;
+    public StreamGeometry? Geometry;
+    public Pen? Pen;
+    public RectangleGeometry? FullMapClip;
+    public Rect FullMapRect;
+}
+
 public static class GridRenderer
 {
+    private static readonly ConcurrentDictionary<string, Color> ParsedColorCache = new(StringComparer.OrdinalIgnoreCase);
+
     public static void DrawGrid(
         DrawingContext dc,
         GridSettings settings,
         Rect fullMapRect,
         Rect visibleMapRect,
-        double currentZoom)
+        double currentZoom,
+        GridGeometryCache? cache = null)
     {
         if (!settings.IsVisible || settings.PixelsPerCell < 4.0) return;
 
@@ -22,36 +43,101 @@ public static class GridRenderer
         double screenCellSize = settings.PixelsPerCell * currentZoom;
         if (screenCellSize < 4.0) return;
 
-        Color baseColor = ParseColorOrDefault(settings.ColorHex, Colors.White);
-        baseColor.A = (byte)Math.Clamp(settings.Opacity * 255.0, 5.0, 255.0);
-
-        var brush = new SolidColorBrush(baseColor);
-        brush.Freeze();
-
-        // Keep grid stroke crisp in screen space regardless of map zoom
         double mapStrokeWidth = Math.Clamp(settings.LineThickness / Math.Max(0.05, currentZoom), 0.35, 16.0);
-        var pen = new Pen(brush, mapStrokeWidth);
-        pen.Freeze();
+        int zoomBucket = (int)Math.Round(mapStrokeWidth * 10.0);
 
-        var geom = new StreamGeometry();
-        using (var ctx = geom.Open())
+        StreamGeometry? geom = null;
+        Pen? pen = null;
+        RectangleGeometry? mapClipGeom = null;
+
+        if (cache is not null &&
+            cache.Geometry is not null &&
+            cache.Pen is not null &&
+            cache.GridType == settings.GridType &&
+            Math.Abs(cache.PixelsPerCell - settings.PixelsPerCell) < 0.001 &&
+            Math.Abs(cache.OffsetX - settings.OffsetX) < 0.001 &&
+            Math.Abs(cache.OffsetY - settings.OffsetY) < 0.001 &&
+            string.Equals(cache.ColorHex, settings.ColorHex, StringComparison.OrdinalIgnoreCase) &&
+            Math.Abs(cache.Opacity - settings.Opacity) < 0.001 &&
+            Math.Abs(cache.LineThickness - settings.LineThickness) < 0.001 &&
+            cache.ZoomBucket == zoomBucket &&
+            cache.ClipRect.Contains(clip))
         {
-            switch (settings.GridType)
+            geom = cache.Geometry;
+            pen = cache.Pen;
+            if (cache.FullMapClip is not null && cache.FullMapRect == fullMapRect)
+                mapClipGeom = cache.FullMapClip;
+        }
+
+        if (geom is null || pen is null)
+        {
+            // Slightly pad cached clip by 1 cell so micro-pans reuse the exact same geometry!
+            Rect buildClip = clip;
+            if (cache is not null)
             {
-                case GridType.HexPointyTop:
-                    BuildPointyHexGeometry(ctx, settings, clip);
-                    break;
-                case GridType.HexFlatTop:
-                    BuildFlatHexGeometry(ctx, settings, clip);
-                    break;
-                default:
-                    BuildSquareGeometry(ctx, settings, clip);
-                    break;
+                double pad = Math.Min(settings.PixelsPerCell * 2.0, 256.0);
+                buildClip = Rect.Intersect(fullMapRect, new Rect(clip.X - pad, clip.Y - pad, clip.Width + pad * 2, clip.Height + pad * 2));
+                if (buildClip.IsEmpty) buildClip = clip;
+            }
+
+            Color baseColor = ParseColorOrDefault(settings.ColorHex, Colors.White);
+            baseColor.A = (byte)Math.Clamp(settings.Opacity * 255.0, 5.0, 255.0);
+
+            var brush = new SolidColorBrush(baseColor);
+            brush.Freeze();
+
+            pen = new Pen(brush, mapStrokeWidth);
+            pen.Freeze();
+
+            geom = new StreamGeometry();
+            using (var ctx = geom.Open())
+            {
+                switch (settings.GridType)
+                {
+                    case GridType.HexPointyTop:
+                        BuildPointyHexGeometry(ctx, settings, buildClip);
+                        break;
+                    case GridType.HexFlatTop:
+                        BuildFlatHexGeometry(ctx, settings, buildClip);
+                        break;
+                    case GridType.LatLon:
+                        BuildLatLonGeometry(ctx, settings, buildClip);
+                        break;
+                    default:
+                        BuildSquareGeometry(ctx, settings, buildClip);
+                        break;
+                }
+            }
+            geom.Freeze();
+
+            if (cache is not null)
+            {
+                cache.GridType = settings.GridType;
+                cache.PixelsPerCell = settings.PixelsPerCell;
+                cache.OffsetX = settings.OffsetX;
+                cache.OffsetY = settings.OffsetY;
+                cache.ColorHex = settings.ColorHex ?? "";
+                cache.Opacity = settings.Opacity;
+                cache.LineThickness = settings.LineThickness;
+                cache.ZoomBucket = zoomBucket;
+                cache.ClipRect = buildClip;
+                cache.Geometry = geom;
+                cache.Pen = pen;
             }
         }
-        geom.Freeze();
 
-        dc.PushClip(new RectangleGeometry(fullMapRect));
+        if (mapClipGeom is null)
+        {
+            mapClipGeom = new RectangleGeometry(fullMapRect);
+            mapClipGeom.Freeze();
+            if (cache is not null)
+            {
+                cache.FullMapRect = fullMapRect;
+                cache.FullMapClip = mapClipGeom;
+            }
+        }
+
+        dc.PushClip(mapClipGeom);
         dc.DrawGeometry(null, pen, geom);
         dc.Pop();
     }
@@ -59,6 +145,30 @@ public static class GridRenderer
     private static void BuildSquareGeometry(StreamGeometryContext ctx, GridSettings s, Rect clip)
     {
         double step = s.PixelsPerCell;
+        double ox = ((s.OffsetX % step) + step) % step;
+        double oy = ((s.OffsetY % step) + step) % step;
+
+        double firstX = Math.Floor((clip.Left - ox) / step) * step + ox;
+        for (double x = firstX; x <= clip.Right; x += step)
+        {
+            if (x < clip.Left - 1) continue;
+            ctx.BeginFigure(new Point(x, clip.Top), isFilled: false, isClosed: false);
+            ctx.LineTo(new Point(x, clip.Bottom), isStroked: true, isSmoothJoin: false);
+        }
+
+        double firstY = Math.Floor((clip.Top - oy) / step) * step + oy;
+        for (double y = firstY; y <= clip.Bottom; y += step)
+        {
+            if (y < clip.Top - 1) continue;
+            ctx.BeginFigure(new Point(clip.Left, y), isFilled: false, isClosed: false);
+            ctx.LineTo(new Point(clip.Right, y), isStroked: true, isSmoothJoin: false);
+        }
+    }
+
+    private static void BuildLatLonGeometry(StreamGeometryContext ctx, GridSettings s, Rect clip)
+    {
+        // Cartographic graticule spacing (major lines at 2x cell spacing)
+        double step = Math.Max(16.0, s.PixelsPerCell * 2.0);
         double ox = ((s.OffsetX % step) + step) % step;
         double oy = ((s.OffsetY % step) + step) % step;
 
@@ -150,9 +260,17 @@ public static class GridRenderer
     public static Color ParseColorOrDefault(string? hex, Color fallback)
     {
         if (string.IsNullOrWhiteSpace(hex)) return fallback;
+        if (ParsedColorCache.TryGetValue(hex, out Color cached))
+            return cached;
+
         try
         {
-            if (ColorConverter.ConvertFromString(hex) is Color c) return c;
+            if (ColorConverter.ConvertFromString(hex) is Color c)
+            {
+                if (ParsedColorCache.Count > 512) ParsedColorCache.Clear();
+                ParsedColorCache[hex] = c;
+                return c;
+            }
         }
         catch { }
         return fallback;

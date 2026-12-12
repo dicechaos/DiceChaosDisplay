@@ -9,7 +9,15 @@ namespace DiceChaosDisplay.Services;
 public sealed record MapImageTile(
     Rect SourcePixelRect,
     Rect DestMapRect,
-    BitmapSource Bitmap);
+    BitmapSource Bitmap,
+    Rect? ExactClipMapRect = null)
+{
+    /// <summary>
+    /// Strict non-overlapping destination rectangle used when compositing semi-transparent alpha plates
+    /// so adjacent 2px overlap strips never double-blend translucent shadows or seams.
+    /// </summary>
+    public Rect ClipMapRect => ExactClipMapRect ?? DestMapRect;
+}
 
 public sealed class LoadedMapAsset
 {
@@ -19,6 +27,9 @@ public sealed class LoadedMapAsset
     public required BitmapSource OverviewBitmap { get; init; }
     public required IReadOnlyList<MapImageTile> HighResTiles { get; init; }
     public required bool UsesTiledHighRes { get; init; }
+    public int CulledEmptyTileCount { get; init; }
+    public long TrimmedTransparentPixels { get; init; }
+    public bool IsResolutionCapped { get; init; }
 }
 
 public static class MapAssetService
@@ -28,26 +39,45 @@ public static class MapAssetService
     public const int TileSize = 2048;
     public const int TileOverlap = 2;
 
-    public static Task<LoadedMapAsset> LoadFromFileAsync(string filePath, CancellationToken ct = default)
+    public static Task<LoadedMapAsset> LoadFromFileAsync(
+        string filePath,
+        CancellationToken ct = default,
+        int maxPlateDimension = 0,
+        bool createThumbnail = true)
     {
         return Task.Run(() =>
         {
             ct.ThrowIfCancellationRequested();
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var skBitmap = DecodeSkBitmap(stream);
-            return BuildPyramid(skBitmap, ct);
+            return BuildPyramid(skBitmap, ct, maxPlateDimension, createThumbnail);
         }, ct);
     }
 
-    public static Task<LoadedMapAsset> LoadFromBytesAsync(byte[] encodedBytes, CancellationToken ct = default)
+    public static Task<LoadedMapAsset> LoadFromBytesAsync(
+        byte[] encodedBytes,
+        CancellationToken ct = default,
+        int maxPlateDimension = 0,
+        bool createThumbnail = true)
     {
         return Task.Run(() =>
         {
             ct.ThrowIfCancellationRequested();
             using var ms = new MemoryStream(encodedBytes, writable: false);
             using var skBitmap = DecodeSkBitmap(ms);
-            return BuildPyramid(skBitmap, ct);
+            return BuildPyramid(skBitmap, ct, maxPlateDimension, createThumbnail);
         }, ct);
+    }
+
+    public static LoadedMapAsset LoadFromStreamSync(
+        Stream stream,
+        CancellationToken ct = default,
+        int maxPlateDimension = 0,
+        bool createThumbnail = true)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var skBitmap = DecodeSkBitmap(stream);
+        return BuildPyramid(skBitmap, ct, maxPlateDimension, createThumbnail);
     }
 
     public static BitmapSource? LoadSimpleFrozenBitmap(string? filePath, int maxDim = 2048)
@@ -59,6 +89,23 @@ public static class MapAssetService
         {
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var sk = DecodeSkBitmap(stream);
+            return CreateScaledFrozenBitmap(sk, maxDim);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static BitmapSource? LoadFrozenBitmapFromBytes(byte[]? encodedBytes, int maxDim = 512)
+    {
+        if (encodedBytes is null || encodedBytes.Length == 0)
+            return null;
+
+        try
+        {
+            using var ms = new MemoryStream(encodedBytes, writable: false);
+            using var sk = DecodeSkBitmap(ms);
             return CreateScaledFrozenBitmap(sk, maxDim);
         }
         catch
@@ -89,64 +136,208 @@ public static class MapAssetService
         return bitmap;
     }
 
-    private static LoadedMapAsset BuildPyramid(SKBitmap source, CancellationToken ct)
+    private static LoadedMapAsset BuildPyramid(
+        SKBitmap source,
+        CancellationToken ct,
+        int maxPlateDimension = 0,
+        bool createThumbnail = true)
     {
-        int w = source.Width;
-        int h = source.Height;
+        int logicalW = source.Width;
+        int logicalH = source.Height;
 
-        ct.ThrowIfCancellationRequested();
-        BitmapSource thumbnail = CreateScaledFrozenBitmap(source, ThumbnailMaxDimension);
+        // Allow small 64px margin above display cap so e.g. 3845x2163 on a 3840x2160 4K TV stays 100% native!
+        bool shouldCap = maxPlateDimension > 0 &&
+                         (logicalW > maxPlateDimension + 64 || logicalH > maxPlateDimension + 64);
 
-        ct.ThrowIfCancellationRequested();
-        bool needsTiles = w > TileSize || h > TileSize;
-
-        if (!needsTiles)
+        SKBitmap working = source;
+        SKBitmap? downscaled = null;
+        try
         {
-            BitmapSource single = CopyRegionToFrozenBitmap(source, 0, 0, w, h);
-            var singleTile = new MapImageTile(new Rect(0, 0, w, h), new Rect(0, 0, w, h), single);
+            if (shouldCap)
+            {
+                double capScale = Math.Min((double)maxPlateDimension / logicalW, (double)maxPlateDimension / logicalH);
+                int capW = Math.Max(1, (int)Math.Round(logicalW * capScale));
+                int capH = Math.Max(1, (int)Math.Round(logicalH * capScale));
+                var capInfo = new SKImageInfo(capW, capH, SKColorType.Bgra8888, SKAlphaType.Premul);
+                downscaled = new SKBitmap(capInfo);
+                source.ScalePixels(downscaled, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+                working = downscaled;
+            }
+
+            int w = working.Width;
+            int h = working.Height;
+            double mapScaleX = (double)logicalW / Math.Max(1, w);
+            double mapScaleY = (double)logicalH / Math.Max(1, h);
+
+            ct.ThrowIfCancellationRequested();
+            bool needsTiles = w > TileSize || h > TileSize;
+
+            if (!needsTiles)
+            {
+                BitmapSource single = CopyRegionToFrozenBitmap(working, 0, 0, w, h);
+                BitmapSource thumbnail = createThumbnail ? CreateScaledFrozenBitmap(working, ThumbnailMaxDimension) : single;
+                var logicalRect = new Rect(0, 0, logicalW, logicalH);
+                var singleTile = new MapImageTile(new Rect(0, 0, w, h), logicalRect, single, logicalRect);
+                return new LoadedMapAsset
+                {
+                    PixelWidth = logicalW,
+                    PixelHeight = logicalH,
+                    Thumbnail = thumbnail,
+                    OverviewBitmap = single,
+                    HighResTiles = [singleTile],
+                    UsesTiledHighRes = false,
+                    CulledEmptyTileCount = 0,
+                    IsResolutionCapped = shouldCap
+                };
+            }
+
+            BitmapSource overview = CreateScaledFrozenBitmap(working, OverviewMaxDimension);
+            BitmapSource thumb = createThumbnail ? CreateScaledFrozenBitmap(working, ThumbnailMaxDimension) : overview;
+            var tiles = new List<MapImageTile>();
+            int culledEmpty = 0;
+            long trimmedPixels = 0;
+
+            for (int y = 0; y < h; y += TileSize)
+            {
+                for (int x = 0; x < w; x += TileSize)
+                {
+                    ct.ThrowIfCancellationRequested();
+
+                    // Expand by TileOverlap where possible to prevent subpixel GPU bilinear seams
+                    int srcX = Math.Max(0, x - TileOverlap);
+                    int srcY = Math.Max(0, y - TileOverlap);
+                    int srcRight = Math.Min(w, x + TileSize + TileOverlap);
+                    int srcBottom = Math.Min(h, y + TileSize + TileOverlap);
+                    int tileW = srcRight - srcX;
+                    int tileH = srcBottom - srcY;
+
+                    // Transparent-tile culling & tight bounding-box trimming (O(1) fast path on opaque tiles!)
+                    if (!TryFindOpaqueTileBounds(working, srcX, srcY, tileW, tileH, out int minX, out int minY, out int maxX, out int maxY))
+                    {
+                        culledEmpty++;
+                        trimmedPixels += (long)tileW * tileH;
+                        continue;
+                    }
+
+                    int exactW = Math.Min(TileSize, w - x);
+                    int exactH = Math.Min(TileSize, h - y);
+                    int copyX = srcX;
+                    int copyY = srcY;
+                    int copyW = tileW;
+                    int copyH = tileH;
+                    var clipRect = new Rect(x * mapScaleX, y * mapScaleY, exactW * mapScaleX, exactH * mapScaleY);
+
+                    int tightX = Math.Max(srcX, srcX + minX - TileOverlap);
+                    int tightY = Math.Max(srcY, srcY + minY - TileOverlap);
+                    int tightRight = Math.Min(srcRight, srcX + maxX + 1 + TileOverlap);
+                    int tightBottom = Math.Min(srcBottom, srcY + maxY + 1 + TileOverlap);
+                    int tightW = tightRight - tightX;
+                    int tightH = tightBottom - tightY;
+
+                    if ((long)tightW * tightH <= (long)tileW * tileH * 85 / 100)
+                    {
+                        trimmedPixels += (long)tileW * tileH - (long)tightW * tightH;
+                        copyX = tightX;
+                        copyY = tightY;
+                        copyW = tightW;
+                        copyH = tightH;
+                        var tightDest = new Rect(copyX * mapScaleX, copyY * mapScaleY, copyW * mapScaleX, copyH * mapScaleY);
+                        clipRect = Rect.Intersect(clipRect, tightDest);
+                        if (clipRect.IsEmpty) clipRect = tightDest;
+                    }
+
+                    BitmapSource tileBmp = CopyRegionToFrozenBitmap(working, copyX, copyY, copyW, copyH);
+                    var srcRect = new Rect(copyX, copyY, copyW, copyH);
+                    var destMapRect = new Rect(copyX * mapScaleX, copyY * mapScaleY, copyW * mapScaleX, copyH * mapScaleY);
+                    tiles.Add(new MapImageTile(srcRect, destMapRect, tileBmp, clipRect));
+                }
+            }
+
             return new LoadedMapAsset
             {
-                PixelWidth = w,
-                PixelHeight = h,
-                Thumbnail = thumbnail,
-                OverviewBitmap = single,
-                HighResTiles = [singleTile],
-                UsesTiledHighRes = false
+                PixelWidth = logicalW,
+                PixelHeight = logicalH,
+                Thumbnail = thumb,
+                OverviewBitmap = overview,
+                HighResTiles = tiles,
+                UsesTiledHighRes = true,
+                CulledEmptyTileCount = culledEmpty,
+                TrimmedTransparentPixels = trimmedPixels,
+                IsResolutionCapped = shouldCap
             };
         }
-
-        BitmapSource overview = CreateScaledFrozenBitmap(source, OverviewMaxDimension);
-        var tiles = new List<MapImageTile>();
-
-        for (int y = 0; y < h; y += TileSize)
+        finally
         {
-            for (int x = 0; x < w; x += TileSize)
-            {
-                ct.ThrowIfCancellationRequested();
+            downscaled?.Dispose();
+        }
+    }
 
-                // Expand by TileOverlap where possible to prevent subpixel GPU bilinear seams
-                int srcX = Math.Max(0, x - TileOverlap);
-                int srcY = Math.Max(0, y - TileOverlap);
-                int srcRight = Math.Min(w, x + TileSize + TileOverlap);
-                int srcBottom = Math.Min(h, y + TileSize + TileOverlap);
-                int tileW = srcRight - srcX;
-                int tileH = srcBottom - srcY;
+    private static unsafe bool TryFindOpaqueTileBounds(
+        SKBitmap source,
+        int srcX,
+        int srcY,
+        int width,
+        int height,
+        out int minX,
+        out int minY,
+        out int maxX,
+        out int maxY)
+    {
+        byte* srcBase = (byte*)source.GetPixels().ToPointer();
+        int srcStride = source.RowBytes;
 
-                BitmapSource tileBmp = CopyRegionToFrozenBitmap(source, srcX, srcY, tileW, tileH);
-                var rect = new Rect(srcX, srcY, tileW, tileH);
-                tiles.Add(new MapImageTile(rect, rect, tileBmp));
-            }
+        // O(1) instant fast-path for opaque battlemap tiles: if all 4 corners are non-transparent, keep full rect!
+        uint* topRow = (uint*)(srcBase + (long)srcY * srcStride + (long)srcX * 4);
+        uint* botRow = (uint*)(srcBase + (long)(srcY + height - 1) * srcStride + (long)srcX * 4);
+        if ((topRow[0] & 0xFF000000u) != 0u &&
+            (topRow[width - 1] & 0xFF000000u) != 0u &&
+            (botRow[0] & 0xFF000000u) != 0u &&
+            (botRow[width - 1] & 0xFF000000u) != 0u)
+        {
+            minX = 0;
+            minY = 0;
+            maxX = width - 1;
+            maxY = height - 1;
+            return true;
         }
 
-        return new LoadedMapAsset
+        minX = width;
+        minY = height;
+        maxX = -1;
+        maxY = -1;
+
+        for (int row = 0; row < height; row++)
         {
-            PixelWidth = w,
-            PixelHeight = h,
-            Thumbnail = thumbnail,
-            OverviewBitmap = overview,
-            HighResTiles = tiles,
-            UsesTiledHighRes = true
-        };
+            uint* rowPtr = (uint*)(srcBase + (long)(srcY + row) * srcStride + (long)srcX * 4);
+            int rowFirst = -1;
+            for (int col = 0; col < width; col++)
+            {
+                if ((rowPtr[col] & 0xFF000000u) != 0u)
+                {
+                    rowFirst = col;
+                    break;
+                }
+            }
+
+            if (rowFirst < 0) continue;
+
+            int rowLast = rowFirst;
+            for (int col = width - 1; col > rowFirst; col--)
+            {
+                if ((rowPtr[col] & 0xFF000000u) != 0u)
+                {
+                    rowLast = col;
+                    break;
+                }
+            }
+
+            if (row < minY) minY = row;
+            if (row > maxY) maxY = row;
+            if (rowFirst < minX) minX = rowFirst;
+            if (rowLast > maxX) maxX = rowLast;
+        }
+
+        return maxX >= minX && maxY >= minY;
     }
 
     private static BitmapSource CreateScaledFrozenBitmap(SKBitmap source, int maxDimension)

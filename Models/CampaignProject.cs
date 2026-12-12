@@ -19,6 +19,11 @@ public sealed class MapScene : ObservableObject
     private double _tvCenterX;
     private double _tvCenterY;
     private double _tvZoom = 1.0;
+    private string? _activeDcvttLevelId;
+    private string? _activeLightingPresetId;
+    private bool _useDaylightPlate;
+    private bool _useDynamicLighting;
+    private bool _useDynamicLosFog;
 
     public Guid Id { get => _id; set => SetProperty(ref _id, value); }
     public string Name { get => _name; set => SetProperty(ref _name, value); }
@@ -49,6 +54,13 @@ public sealed class MapScene : ObservableObject
 
     public List<List<Point2D>> UvttWalls { get; set; } = new();
     public List<List<Point2D>> UvttPortals { get; set; } = new();
+
+    public string? ActiveDcvttLevelId { get => _activeDcvttLevelId; set => SetProperty(ref _activeDcvttLevelId, value); }
+    public string? ActiveLightingPresetId { get => _activeLightingPresetId; set => SetProperty(ref _activeLightingPresetId, value); }
+    public bool UseDaylightPlate { get => _useDaylightPlate; set => SetProperty(ref _useDaylightPlate, value); }
+    public bool UseDynamicLighting { get => _useDynamicLighting; set => SetProperty(ref _useDynamicLighting, value); }
+    public bool UseDynamicLosFog { get => _useDynamicLosFog; set => SetProperty(ref _useDynamicLosFog, value); }
+    public Dictionary<string, DcvttFloorStatePersistence> DcvttFloorStates { get; set; } = new();
 }
 
 public sealed class HandoutItemModel : ObservableObject

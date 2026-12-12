@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using DiceChaosDisplay.Models;
 using DiceChaosDisplay.Services;
 using DiceChaosDisplay.ViewModels;
@@ -12,6 +14,39 @@ namespace DiceChaosDisplay.Controls;
 public sealed class MapViewportControl : FrameworkElement
 {
     private static readonly Typeface BadgeTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+    private static readonly DrawingGroup DmFogHatchGroup = CreateDmFogHatchGroup();
+    private static readonly SolidColorBrush DmBackgroundBrush = CreateFrozenBrush(Color.FromRgb(16, 19, 26));
+    private static readonly SolidColorBrush TvBackgroundBrush = CreateFrozenBrush(Colors.Black);
+    private static readonly SolidColorBrush PortalBgBrush = CreateFrozenBrush(Color.FromArgb(235, 18, 22, 32));
+    private static readonly SolidColorBrush PillBgBrush = CreateFrozenBrush(Color.FromArgb(232, 18, 23, 34));
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var b = new SolidColorBrush(color);
+        b.Freeze();
+        return b;
+    }
+
+    private static DrawingGroup CreateDmFogHatchGroup()
+    {
+        var group = new DrawingGroup();
+        var tint = new SolidColorBrush(Color.FromArgb(42, 18, 28, 52));
+        tint.Freeze();
+        group.Children.Add(new GeometryDrawing(tint, null, new RectangleGeometry(new Rect(0, 0, 1, 1))));
+
+        var hatchPen = new Pen(new SolidColorBrush(Color.FromArgb(62, 125, 211, 252)), 0.08);
+        hatchPen.Freeze();
+
+        var lines = new GeometryGroup();
+        lines.Children.Add(new LineGeometry(new Point(0, 1), new Point(1, 0)));
+        lines.Children.Add(new LineGeometry(new Point(-0.5, 0.5), new Point(0.5, -0.5)));
+        lines.Children.Add(new LineGeometry(new Point(0.5, 1.5), new Point(1.5, 0.5)));
+        lines.Freeze();
+
+        group.Children.Add(new GeometryDrawing(null, hatchPen, lines));
+        group.Freeze();
+        return group;
+    }
 
     public static readonly DependencyProperty ViewModelProperty =
         DependencyProperty.Register(
@@ -70,6 +105,8 @@ public sealed class MapViewportControl : FrameworkElement
     private bool _isNewPlacementDrag;
 
     private AoeTemplateModel? _hoveredAoe;
+    private DmPinModel? _hoveredPin;
+    private RuntimePortalModel? _hoveredPortal;
 
     // 3x3 Grid Alignment Box state
     private Rect _align3x3Rect;
@@ -79,10 +116,28 @@ public sealed class MapViewportControl : FrameworkElement
     private Rect _align3x3StartRect;
 
     private Point? _hoverMapPoint;
-    private bool _isRenderingHooked;
+    private readonly DispatcherTimer _animationTimer;
+    private readonly DispatcherTimer _interactiveRepaintTimer;
+    private long _lastInteractiveRepaintTicks;
+    private DateTime _lastPolygonVertexAddedUtc = DateTime.MinValue;
 
-    // Cached hit regions for clickable Room Badges (rebuilt on DM render)
+    // Low-end CPU/GPU caches (per viewport instance, zero cross-frame churn)
+    private readonly GridGeometryCache _gridCache = new();
+    private string? _cachedWallFloorId;
+    private int _cachedWallCount = -1;
+    private StreamGeometry? _cachedStdWallGeom;
+    private StreamGeometry? _cachedCaveWallGeom;
+    private readonly Dictionary<(string Text, int SizeTenths, uint Argb), FormattedText> _glyphTextCache = new();
+    private double _glyphCachePpd = -1.0;
+
+    // Multi-touch pinch-zoom, 2-finger pan & long-press context menu support
+    private readonly TouchGestureProcessor _touchProcessor = new();
+    private readonly DispatcherTimer _longPressTimer;
+
+    // Cached hit regions for clickable Room Badges, .dcvtt Portals, and World SubMap Pins (rebuilt on DM render)
     private readonly List<(Rect MapHitRect, FogRoomRegion Room)> _roomBadgeHits = new();
+    private readonly List<(Rect MapHitRect, RuntimePortalModel Portal)> _portalHits = new();
+    private readonly List<(Rect MapHitRect, DcvttSubMapPin Pin)> _subMapPinHits = new();
 
     public MapViewportControl()
     {
@@ -91,8 +146,29 @@ public sealed class MapViewportControl : FrameworkElement
         UseLayoutRounding = false;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.Linear);
 
+        // Prevent Windows built-in stylus Press-and-Hold & Flicks from conflicting with
+        // our custom 500ms long-press context menu and 2-finger pinch/pan gestures!
+        Stylus.SetIsPressAndHoldEnabled(this, false);
+        Stylus.SetIsFlicksEnabled(this, false);
+
+        _longPressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _longPressTimer.Tick += OnLongPressTimerTick;
+
+        _animationTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(110) };
+        _animationTimer.Tick += OnAnimationTimerTick;
+
+        _interactiveRepaintTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(32) };
+        _interactiveRepaintTimer.Tick += OnInteractiveRepaintTimerTick;
+
         SizeChanged += OnViewportSizeChanged;
-        Unloaded += (_, _) => SetAnimationLoop(false);
+        Unloaded += (_, _) =>
+        {
+            SetAnimationLoop(false);
+            _interactiveRepaintTimer.Stop();
+            _longPressTimer.Stop();
+            _touchProcessor.Reset();
+            _glyphTextCache.Clear();
+        };
     }
 
     private static void OnViewModelChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -102,26 +178,133 @@ public sealed class MapViewportControl : FrameworkElement
         {
             oldVm.ViewportRepaintRequested -= ctrl.OnRepaintRequested;
             oldVm.RequestFitDmCamera -= ctrl.OnRequestFitDmCamera;
+            oldVm.RequestFinishPolygonDraft -= ctrl.OnRequestFinishPolygonDraft;
+            oldVm.RequestUndoPolygonDraftPoint -= ctrl.OnRequestUndoPolygonDraftPoint;
+            oldVm.RequestCancelPolygonDraft -= ctrl.OnRequestCancelPolygonDraft;
         }
         if (e.NewValue is MainViewModel newVm)
         {
             newVm.ViewportRepaintRequested += ctrl.OnRepaintRequested;
             newVm.RequestFitDmCamera += ctrl.OnRequestFitDmCamera;
+            newVm.RequestFinishPolygonDraft += ctrl.OnRequestFinishPolygonDraft;
+            newVm.RequestUndoPolygonDraftPoint += ctrl.OnRequestUndoPolygonDraftPoint;
+            newVm.RequestCancelPolygonDraft += ctrl.OnRequestCancelPolygonDraft;
             ctrl.PushSizeToViewModel();
         }
     }
 
-    private void OnRepaintRequested(object? sender, EventArgs e)
+    private void OnRequestFinishPolygonDraft(object? sender, EventArgs e)
     {
-        if (ViewModel is not null && ViewModel.ActivePings.Count > 0)
-        {
-            SetAnimationLoop(true);
-        }
+        if (!IsDmView || ViewModel?.StagedScene is null || _polygonDraftPoints.Count < 3) return;
+        CommitPolygonDraft(ViewModel.StagedScene);
+    }
+
+    private void OnRequestUndoPolygonDraftPoint(object? sender, EventArgs e)
+    {
+        if (!IsDmView || _polygonDraftPoints.Count == 0) return;
+        _polygonDraftPoints.RemoveAt(_polygonDraftPoints.Count - 1);
+        ViewModel?.UpdatePolygonDraftCount(_polygonDraftPoints.Count);
+        InvalidateVisual();
+    }
+
+    private void OnRequestCancelPolygonDraft(object? sender, EventArgs e)
+    {
+        if (!IsDmView || _polygonDraftPoints.Count == 0) return;
+        _polygonDraftPoints.Clear();
+        ViewModel?.UpdatePolygonDraftCount(0);
+        InvalidateVisual();
+    }
+
+    private void OnRepaintRequested(object? sender, ViewportRepaintTarget target)
+    {
+        ViewportRepaintTarget myMask = IsDmView ? ViewportRepaintTarget.Dm : ViewportRepaintTarget.Tv;
+        if ((target & myMask) == 0)
+            return;
+
+        UpdateAnimationLoopState();
         if (ViewModel?.ActiveTool != DmToolMode.GridAlign3x3)
         {
             _align3x3Initialized = false;
         }
+        if (IsDmView && _polygonDraftPoints.Count > 0 && ViewModel?.ActiveTool is not (DmToolMode.FogPolygon or DmToolMode.RoomPrep))
+        {
+            _polygonDraftPoints.Clear();
+            ViewModel?.UpdatePolygonDraftCount(0);
+        }
         InvalidateVisual();
+    }
+
+    private void ScheduleInteractiveRepaint()
+    {
+        int minMs = ViewModel?.ActivePerformanceBudget.InteractiveRepaintIntervalMs ?? 32;
+        long now = Environment.TickCount64;
+        long elapsed = now - _lastInteractiveRepaintTicks;
+        if (elapsed >= minMs)
+        {
+            _lastInteractiveRepaintTicks = now;
+            _interactiveRepaintTimer.Stop();
+            InvalidateVisual();
+            return;
+        }
+
+        if (!_interactiveRepaintTimer.IsEnabled)
+        {
+            _interactiveRepaintTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(8, minMs - elapsed));
+            _interactiveRepaintTimer.Start();
+        }
+    }
+
+    private void OnInteractiveRepaintTimerTick(object? sender, EventArgs e)
+    {
+        _interactiveRepaintTimer.Stop();
+        _lastInteractiveRepaintTicks = Environment.TickCount64;
+        InvalidateVisual();
+    }
+
+    private bool HasActivePingsNow(DateTime nowUtc)
+    {
+        if (ViewModel is null || ViewModel.ActivePings.Count == 0) return false;
+        foreach (var p in ViewModel.ActivePings)
+        {
+            if ((nowUtc - p.StartedUtc).TotalSeconds <= p.DurationSeconds)
+                return true;
+        }
+        return false;
+    }
+
+    private bool HasActiveFlickerNow()
+    {
+        if (ViewModel is null) return false;
+        if (!ViewModel.ActivePerformanceBudget.EnableFlickerAnimation) return false;
+        var scene = IsDmView ? ViewModel.StagedScene : ViewModel.LiveTvScene;
+        if (scene is null || !scene.IsDcvttScene || !scene.IsDynamicLightingEnabled) return false;
+        if (!IsDmView && ViewModel.IsTvBlackedOut) return false;
+        return scene.GetActiveFloorForView(IsDmView)?.HasFlickerLights ?? false;
+    }
+
+    private void UpdateAnimationLoopState()
+    {
+        DateTime now = DateTime.UtcNow;
+        bool hasPings = HasActivePingsNow(now);
+        bool hasFlicker = HasActiveFlickerNow();
+
+        if (!hasPings && !hasFlicker)
+        {
+            _animationTimer.Stop();
+            return;
+        }
+
+        var budget = ViewModel!.ActivePerformanceBudget;
+        int desiredMs = hasPings ? budget.PingIntervalMs : budget.FlickerIntervalMs;
+        if ((int)_animationTimer.Interval.TotalMilliseconds != desiredMs)
+        {
+            _animationTimer.Interval = TimeSpan.FromMilliseconds(desiredMs);
+        }
+
+        if (!_animationTimer.IsEnabled)
+        {
+            _animationTimer.Start();
+        }
     }
 
     private void OnRequestFitDmCamera(object? sender, EventArgs e)
@@ -176,39 +359,34 @@ public sealed class MapViewportControl : FrameworkElement
 
     private void SetAnimationLoop(bool enable)
     {
-        if (enable && !_isRenderingHooked)
+        if (!enable)
         {
-            CompositionTarget.Rendering += OnCompositionRendering;
-            _isRenderingHooked = true;
+            _animationTimer.Stop();
+            return;
         }
-        else if (!enable && _isRenderingHooked)
-        {
-            CompositionTarget.Rendering -= OnCompositionRendering;
-            _isRenderingHooked = false;
-        }
+        UpdateAnimationLoopState();
     }
 
-    private void OnCompositionRendering(object? sender, EventArgs e)
+    private void OnAnimationTimerTick(object? sender, EventArgs e)
     {
-        if (ViewModel is null || ViewModel.ActivePings.Count == 0)
+        DateTime now = DateTime.UtcNow;
+        bool hasPings = HasActivePingsNow(now);
+        bool hasFlicker = HasActiveFlickerNow();
+
+        if (!hasPings && !hasFlicker)
         {
-            SetAnimationLoop(false);
+            _animationTimer.Stop();
             return;
         }
 
-        DateTime now = DateTime.UtcNow;
-        bool anyAlive = false;
-        foreach (var p in ViewModel.ActivePings)
+        var budget = ViewModel!.ActivePerformanceBudget;
+        int desiredMs = hasPings ? budget.PingIntervalMs : budget.FlickerIntervalMs;
+        if ((int)_animationTimer.Interval.TotalMilliseconds != desiredMs)
         {
-            if ((now - p.StartedUtc).TotalSeconds <= p.DurationSeconds)
-            {
-                anyAlive = true;
-                break;
-            }
+            _animationTimer.Interval = TimeSpan.FromMilliseconds(desiredMs);
         }
 
         InvalidateVisual();
-        if (!anyAlive) SetAnimationLoop(false);
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -216,10 +394,7 @@ public sealed class MapViewportControl : FrameworkElement
         if (IsDmView) _tvBadgeMapHitRect = null;
 
         var vm = ViewModel;
-        Color bgColor = IsDmView ? Color.FromRgb(16, 19, 26) : Colors.Black;
-        var bgBrush = new SolidColorBrush(bgColor);
-        bgBrush.Freeze();
-        dc.DrawRectangle(bgBrush, null, new Rect(0, 0, RenderSize.Width, RenderSize.Height));
+        dc.DrawRectangle(IsDmView ? DmBackgroundBrush : TvBackgroundBrush, null, new Rect(0, 0, RenderSize.Width, RenderSize.Height));
 
         if (vm is null) return;
 
@@ -248,11 +423,11 @@ public sealed class MapViewportControl : FrameworkElement
 
         dc.PushTransform(new MatrixTransform(mapToScreen));
 
-        // 1. Base Map Layer (Overview + Frustum-Culled 2K High-Res Tiles OR Video Map)
-        DrawBaseMapLayer(dc, scene, fullMapRect, visibleMapRect, cam.Zoom * pixelsPerDip);
+        // 1. Base Map Layer (Single-floor OR Multi-floor .dcvtt Alpha-Safe Compositor + Frustum-Culled 2K Tiles / Video)
+        DrawBaseMapLayer(dc, scene, fullMapRect, visibleMapRect, cam.Zoom * pixelsPerDip, IsDmView);
 
-        // 2. Tactical Grid Layer (Square / Hex Flat / Hex Pointy)
-        GridRenderer.DrawGrid(dc, scene.Grid, fullMapRect, visibleMapRect, cam.Zoom);
+        // 2. Tactical Grid Layer (Square / Hex Flat / Hex Pointy / Lat-Lon — Cached per Viewport!)
+        GridRenderer.DrawGrid(dc, scene.Grid, fullMapRect, visibleMapRect, cam.Zoom, _gridCache);
 
         // 3. Tactical Elements Under Fog (Physical-Mini Condition/Aura Rings, Tokens, AoE Templates)
         if (vm.ShowAoeLayer)
@@ -281,25 +456,95 @@ public sealed class MapViewportControl : FrameworkElement
                 pixelsPerDip);
         }
 
-        // 4. Zero-Copy Fog of War Layer (Player TV ALWAYS renders fog even if DM peeks underneath!)
-        if (scene.FogEngine is not null)
+        // 3.5 Per-Floor 2D Raycast Lighting & Shadows / Dynamic LoS (.dcvtt scenes when Light or LoS Fog is ON)
+        var budget = vm.ActivePerformanceBudget;
+        var activeDcvttFloor = scene.IsDcvttScene ? scene.GetActiveFloorForView(IsDmView) : null;
+        if (activeDcvttFloor is not null && (scene.IsDynamicLightingEnabled || scene.UseDynamicLosFog))
+        {
+            activeDcvttFloor.LightingEngine ??= new DynamicLightingEngine(scene.PixelWidth, scene.PixelHeight, budget.LightmapMaxDimension);
+            var lightingParams = scene.GetEffectiveLightingParams();
+            IEnumerable<Point>? visionPts = null;
+            double visionRad = 0.0;
+            if (scene.UseDynamicLosFog && scene.Tokens.Count > 0)
+            {
+                visionPts = scene.Tokens.Where(t => t.VisibleToPlayers).Select(t => new Point(t.MapX, t.MapY));
+                visionRad = Math.Max(40.0, scene.Grid.PixelsPerCell * 6.0);
+            }
+
+            activeDcvttFloor.LightingEngine.EnsureUpdated(
+                activeDcvttFloor.Id,
+                activeDcvttFloor.PortalStateVersion,
+                activeDcvttFloor.Walls,
+                activeDcvttFloor.Portals,
+                activeDcvttFloor.Lights,
+                lightingParams,
+                scene.UseDynamicLosFog,
+                visionPts,
+                visionRad,
+                DateTime.UtcNow,
+                renderLightmap: scene.IsDynamicLightingEnabled,
+                includeExteriorInLos: scene.GetEffectiveLosIncludeExterior(IsDmView),
+                enableFlickerAnimation: budget.EnableFlickerAnimation,
+                flickerIntervalMs: budget.FlickerIntervalMs);
+
+            if (scene.IsDynamicLightingEnabled)
+            {
+                dc.DrawImage(activeDcvttFloor.LightingEngine.LightmapBitmap, fullMapRect);
+
+                if (activeDcvttFloor.HasFlickerLights && budget.EnableFlickerAnimation)
+                {
+                    UpdateAnimationLoopState();
+                }
+            }
+        }
+
+        // 4. Zero-Copy Fog of War Layer (Per-Floor Isolated; Player TV ALWAYS renders solid black fog!)
+        var fogEngine = scene.GetFogEngineForView(IsDmView);
+        ImageSource? activeFogBitmap = (activeDcvttFloor?.LightingEngine is { } losEng && scene.UseDynamicLosFog)
+            ? losEng.DynamicLosFogBitmap
+            : fogEngine?.FogBitmap;
+
+        if (activeFogBitmap is not null)
         {
             if (IsDmView)
             {
                 if (vm.ShowFogOnDm)
                 {
                     dc.PushOpacity(vm.DmFogOpacity);
-                    dc.DrawImage(scene.FogEngine.FogBitmap, fullMapRect);
+                    dc.DrawImage(activeFogBitmap, fullMapRect);
                     dc.Pop();
+
+                    bool isActivelyDragging = _isLeftCanvasPanning || _isMiddlePanning || _isCtrlMiddlePanningTv ||
+                                              _isPaintingFogBrush || _isDraggingFogBox || _isDraggingTvFrame;
+
+                    // Skip expensive full-viewport offscreen GPU OpacityMask in Eco mode or during active pan/brush!
+                    if (budget.UseDmFogHatchOpacityMask && !isActivelyDragging)
+                    {
+                        // CRITICAL: NEVER call fogMaskBrush.Freeze() — freezing an ImageBrush recursively freezes
+                        // its mutable WriteableBitmap ImageSource, crashing subsequent WriteableBitmap.Lock() calls!
+                        var fogMaskBrush = new ImageBrush(activeFogBitmap) { Stretch = Stretch.Fill };
+                        double tileWorld = 22.0 * invZoom;
+                        var hatchBrush = new DrawingBrush(DmFogHatchGroup)
+                        {
+                            TileMode = TileMode.Tile,
+                            ViewportUnits = BrushMappingMode.Absolute,
+                            Viewport = new Rect(0, 0, tileWorld, tileWorld)
+                        };
+                        hatchBrush.Freeze();
+
+                        dc.PushOpacityMask(fogMaskBrush);
+                        dc.DrawRectangle(hatchBrush, null, fullMapRect);
+                        dc.Pop();
+                    }
                 }
             }
             else
             {
-                dc.DrawImage(scene.FogEngine.FogBitmap, fullMapRect);
+                dc.DrawImage(activeFogBitmap, fullMapRect);
             }
         }
 
-        // 5. Shared Overlays Above Fog (Pencil Drawings, Distance Ruler, Sonar Pings)
+        // 5. Shared Overlays Above Fog (Pencil Drawings, Distance Ruler, Sonar Pings, Player-Revealed Pins & Public World Labels)
         bool sameSceneAsStaged = ReferenceEquals(scene, vm.StagedScene);
         if (vm.ShowPencilLayer)
         {
@@ -312,12 +557,25 @@ public sealed class MapViewportControl : FrameworkElement
 
         if (vm.IsRulerActive && (IsDmView || (vm.ShowRulerOnTv && sameSceneAsStaged)))
         {
-            TacticalOverlayRenderer.DrawRuler(dc, vm.RulerStartMapPt, vm.RulerEndMapPt, scene.Grid, cam.Zoom, pixelsPerDip);
+            TacticalOverlayRenderer.DrawRuler(
+                dc,
+                vm.RulerStartMapPt,
+                vm.RulerEndMapPt,
+                scene.Grid,
+                cam.Zoom,
+                pixelsPerDip,
+                scene.DcvttManifest?.World);
         }
 
         if (sameSceneAsStaged && vm.ActivePings.Count > 0)
         {
             TacticalOverlayRenderer.DrawPings(dc, vm.ActivePings, DateTime.UtcNow, cam.Zoom);
+        }
+
+        // Strictly Player-Safe Revealed Markers (on TV, NEVER draws unrevealed DM pins or dmOnly world labels!)
+        if (!IsDmView && scene.IsDcvttScene)
+        {
+            DrawPlayerSafeDcvttOverlays(dc, scene, invZoom, pixelsPerDip);
         }
 
         // 6. DM-Only Overlays (NEVER rendered on the Player TV!)
@@ -334,8 +592,19 @@ public sealed class MapViewportControl : FrameworkElement
         SceneViewModel scene,
         Rect fullMapRect,
         Rect visibleMapRect,
-        double physicalPixelsPerMapPixel)
+        double physicalPixelsPerMapPixel,
+        bool isDmView)
     {
+        if (scene.IsDcvttScene)
+        {
+            var stack = scene.GetCompositeStackForView(isDmView);
+            foreach (var layer in stack)
+            {
+                DrawSingleLoadedAsset(dc, layer.Asset, fullMapRect, visibleMapRect, physicalPixelsPerMapPixel, layer.IsTransparent);
+            }
+            return;
+        }
+
         if (scene.MediaType == SceneMediaType.VideoMap && scene.VideoInstance is not null)
         {
             if (scene.VideoInstance.VideoBrush is not null)
@@ -352,14 +621,25 @@ public sealed class MapViewportControl : FrameworkElement
         var asset = scene.LoadedAsset;
         if (asset is null) return;
 
-        // Always draw Overview first for zero pop-in
-        dc.DrawImage(asset.OverviewBitmap, fullMapRect);
+        DrawSingleLoadedAsset(dc, asset, fullMapRect, visibleMapRect, physicalPixelsPerMapPixel, isTransparentPlate: false);
+    }
 
-        // Mount high-res 2048x2048 tiles ONLY when zoomed past overview fidelity AND inside frustum!
-        if (asset.UsesTiledHighRes)
+    private static void DrawSingleLoadedAsset(
+        DrawingContext dc,
+        LoadedMapAsset asset,
+        Rect fullMapRect,
+        Rect visibleMapRect,
+        double physicalPixelsPerMapPixel,
+        bool isTransparentPlate)
+    {
+        double overviewRatio = (double)asset.OverviewBitmap.PixelWidth / Math.Max(1, asset.PixelWidth);
+        bool useHighResTiles = asset.UsesTiledHighRes && physicalPixelsPerMapPixel > overviewRatio * 0.85;
+
+        if (!isTransparentPlate)
         {
-            double overviewRatio = (double)asset.OverviewBitmap.PixelWidth / Math.Max(1, asset.PixelWidth);
-            if (physicalPixelsPerMapPixel > overviewRatio * 0.85)
+            // Opaque base plate: always draw Overview first for zero pop-in, then tile on top
+            dc.DrawImage(asset.OverviewBitmap, fullMapRect);
+            if (useHighResTiles)
             {
                 dc.PushClip(new RectangleGeometry(fullMapRect));
                 foreach (var tile in asset.HighResTiles)
@@ -370,6 +650,62 @@ public sealed class MapViewportControl : FrameworkElement
                     }
                 }
                 dc.Pop();
+            }
+            return;
+        }
+
+        // Semi-transparent upper/roof plate: NEVER stack high-res tiles over Overview OR overlap tile strips!
+        if (!useHighResTiles)
+        {
+            dc.DrawImage(asset.OverviewBitmap, fullMapRect);
+        }
+        else
+        {
+            dc.PushClip(new RectangleGeometry(fullMapRect));
+            foreach (var tile in asset.HighResTiles)
+            {
+                if (tile.ClipMapRect.IntersectsWith(visibleMapRect))
+                {
+                    dc.PushClip(new RectangleGeometry(tile.ClipMapRect));
+                    dc.DrawImage(tile.Bitmap, tile.DestMapRect);
+                    dc.Pop();
+                }
+            }
+            dc.Pop();
+        }
+    }
+
+    private static void DrawPlayerSafeDcvttOverlays(
+        DrawingContext dc,
+        SceneViewModel scene,
+        double invZoom,
+        double pixelsPerDip)
+    {
+        // Only draws explicitly revealed DM pins (`RevealedToPlayers == true`) with safe title/badge ONLY!
+        foreach (var pin in scene.GetPinsForView(isDmView: false))
+        {
+            Color pc = GridRenderer.ParseColorOrDefault(pin.ColorHex, Color.FromRgb(46, 213, 115));
+            Point pt = new(pin.MapX, pin.MapY);
+            string label = string.IsNullOrWhiteSpace(pin.Title)
+                ? pin.Code
+                : $"{pin.Code} {pin.Title}";
+            TacticalOverlayRenderer.DrawScreenScaledPill(dc, pt, label, pc, invZoom, pixelsPerDip);
+        }
+
+        // In World mode, draw only non-dmOnly subMapPins cleanly
+        if (scene.IsWorldMode && scene.DcvttManifest?.Canvas is { } canvas)
+        {
+            double scaleX = scene.PixelWidth / Math.Max(0.0001, canvas.WidthCells);
+            double scaleY = scene.PixelHeight / Math.Max(0.0001, canvas.HeightCells);
+            var whitePen = new Pen(Brushes.White, 1.5 * invZoom);
+            whitePen.Freeze();
+            foreach (var sp in scene.WorldSubMapPins)
+            {
+                Color sc = GridRenderer.ParseColorOrDefault(sp.ColorHex, Color.FromRgb(0, 229, 255));
+                var fill = new SolidColorBrush(Color.FromArgb(190, sc.R, sc.G, sc.B));
+                fill.Freeze();
+                Point pt = new(sp.X * scaleX, sp.Y * scaleY);
+                dc.DrawEllipse(fill, whitePen, pt, 6.0 * invZoom, 6.0 * invZoom);
             }
         }
     }
@@ -388,7 +724,7 @@ public sealed class MapViewportControl : FrameworkElement
         borderPen.Freeze();
         dc.DrawRectangle(null, borderPen, fullMapRect);
 
-        // Optional UVTT Wall & Door Guides
+        // 1. Optional UVTT Wall & Door Guides (legacy .dd2vtt/.uvtt)
         if (vm.ShowUvttWallGuides && (scene.Model.UvttWalls.Count > 0 || scene.Model.UvttPortals.Count > 0))
         {
             var wallPen = new Pen(new SolidColorBrush(Color.FromArgb(145, 0, 229, 255)), 2.0 * invZoom);
@@ -416,6 +752,119 @@ public sealed class MapViewportControl : FrameworkElement
                 {
                     dc.DrawLine(doorPen, new Point(portal[0].X, portal[0].Y), new Point(portal[1].X, portal[1].Y));
                 }
+            }
+        }
+
+        // 2. Per-Floor .dcvtt VTT Walls, Interactive Clickable Portals & Light Icons (Strictly Active Floor!)
+        _portalHits.Clear();
+        if (scene.IsDcvttScene && scene.GetActiveFloorForView(isDmView: true) is { } dmFloor)
+        {
+            if (vm.ShowUvttWallGuides && dmFloor.Walls.Count > 0)
+            {
+                if (_cachedWallFloorId != dmFloor.Id || _cachedWallCount != dmFloor.Walls.Count)
+                {
+                    var wallGeom = new StreamGeometry();
+                    var caveGeom = new StreamGeometry();
+                    bool hasStdWall = false, hasCaveWall = false;
+
+                    using (var wCtx = wallGeom.Open())
+                    using (var cCtx = caveGeom.Open())
+                    {
+                        foreach (var w in dmFloor.Walls)
+                        {
+                            var ctx = string.Equals(w.Source, "cave", StringComparison.OrdinalIgnoreCase) ? cCtx : wCtx;
+                            if (ReferenceEquals(ctx, cCtx)) hasCaveWall = true; else hasStdWall = true;
+                            ctx.BeginFigure(new Point(w.A.X, w.A.Y), false, false);
+                            ctx.LineTo(new Point(w.B.X, w.B.Y), true, true);
+                        }
+                    }
+                    wallGeom.Freeze();
+                    caveGeom.Freeze();
+
+                    _cachedWallFloorId = dmFloor.Id;
+                    _cachedWallCount = dmFloor.Walls.Count;
+                    _cachedStdWallGeom = hasStdWall ? wallGeom : null;
+                    _cachedCaveWallGeom = hasCaveWall ? caveGeom : null;
+                }
+
+                if (_cachedStdWallGeom is not null)
+                {
+                    var wallPen = new Pen(new SolidColorBrush(Color.FromArgb(170, 0, 229, 255)), 2.2 * invZoom);
+                    wallPen.Freeze();
+                    dc.DrawGeometry(null, wallPen, _cachedStdWallGeom);
+                }
+                if (_cachedCaveWallGeom is not null)
+                {
+                    var cavePen = new Pen(new SolidColorBrush(Color.FromArgb(170, 45, 212, 191)), 2.2 * invZoom)
+                    {
+                        DashStyle = DashStyles.Dash
+                    };
+                    cavePen.Freeze();
+                    dc.DrawGeometry(null, cavePen, _cachedCaveWallGeom);
+                }
+            }
+
+            // Light Source Markers (subtle amber bulbs on DM view when walls/VTT guides are visible)
+            if (vm.ShowUvttWallGuides && dmFloor.Lights.Count > 0)
+            {
+                var bulbStroke = new Pen(new SolidColorBrush(Color.FromArgb(200, 255, 220, 120)), 1.5 * invZoom);
+                bulbStroke.Freeze();
+                foreach (var lt in dmFloor.Lights)
+                {
+                    Color lc = GridRenderer.ParseColorOrDefault(lt.ColorHex, Color.FromRgb(255, 184, 84));
+                    var fill = new SolidColorBrush(Color.FromArgb(165, lc.R, lc.G, lc.B));
+                    fill.Freeze();
+                    dc.DrawEllipse(fill, bulbStroke, new Point(lt.Position.X, lt.Position.Y), 5.5 * invZoom, 5.5 * invZoom);
+                }
+            }
+
+            // Interactive Click-to-Toggle Portals (Door / Gate / Hatch / Window)
+            foreach (var portal in dmFloor.Portals)
+            {
+                Point pA = new(portal.BoundA.X, portal.BoundA.Y);
+                Point pB = new(portal.BoundB.X, portal.BoundB.Y);
+                Point mid = new(portal.Position.X, portal.Position.Y);
+                bool isHover = ReferenceEquals(portal, _hoveredPortal);
+
+                Color pColor = portal.Locked
+                    ? Color.FromRgb(255, 71, 87) // Crimson when locked
+                    : (portal.Closed
+                        ? (portal.Kind == "window" ? Color.FromRgb(56, 189, 248) : Color.FromRgb(245, 158, 11)) // Amber closed door / Sky window
+                        : Color.FromRgb(46, 213, 115)); // Emerald open
+
+                var barPen = new Pen(new SolidColorBrush(pColor), (isHover ? 5.2 : 3.6) * invZoom);
+                if (!portal.Closed || portal.Kind == "window")
+                    barPen.DashStyle = DashStyles.Dash;
+                barPen.Freeze();
+
+                dc.DrawLine(barPen, pA, pB);
+
+                double handleR = (isHover ? 10.5 : 8.5) * invZoom;
+                var ringPen = new Pen(new SolidColorBrush(pColor), (isHover ? 2.6 : 1.9) * invZoom);
+                ringPen.Freeze();
+
+                dc.DrawEllipse(PortalBgBrush, ringPen, mid, handleR, handleR);
+
+                string iconChar = portal.Locked ? "🔒" : (portal.Closed ? "▬" : "○");
+                var ft = GetCachedGlyphText(iconChar, (isHover ? 10.0 : 8.5) * invZoom, pColor, pixelsPerDip);
+                dc.DrawText(ft, new Point(mid.X - ft.Width * 0.5, mid.Y - ft.Height * 0.5));
+
+                if (isHover)
+                {
+                    string doorHint = portal.Locked
+                        ? "🔒 Locked (Right-Click)"
+                        : (portal.Closed ? "Click to Open Door" : "Click to Close Door");
+                    TacticalOverlayRenderer.DrawScreenScaledPill(
+                        dc,
+                        new Point(mid.X, mid.Y - 18.0 * invZoom),
+                        doorHint,
+                        pColor,
+                        invZoom,
+                        pixelsPerDip);
+                }
+
+                double hitPad = Math.Max(14.0 * invZoom, portal.WidthPx * 0.45);
+                _portalHits.Add((new Rect(mid.X - hitPad, mid.Y - hitPad, hitPad * 2, hitPad * 2), portal));
             }
         }
 
@@ -461,42 +910,63 @@ public sealed class MapViewportControl : FrameworkElement
                 Rect hitRect = new(center.X - ft.Width * 0.5 - px, center.Y - ft.Height * 0.5 - py, ft.Width + px * 2, ft.Height + py * 2);
                 _roomBadgeHits.Add((hitRect, room));
 
-                var pillBg = new SolidColorBrush(Color.FromArgb(232, 18, 23, 34));
-                pillBg.Freeze();
                 var pillBorder = new Pen(new SolidColorBrush(rc), 2.0 * invZoom);
                 pillBorder.Freeze();
 
-                dc.DrawRoundedRectangle(pillBg, pillBorder, hitRect, 5.5 * invZoom, 5.5 * invZoom);
+                dc.DrawRoundedRectangle(PillBgBrush, pillBorder, hitRect, 5.5 * invZoom, 5.5 * invZoom);
                 dc.DrawText(ft, new Point(center.X - ft.Width * 0.5, center.Y - ft.Height * 0.5));
             }
         }
 
-        // DM-Only Secret Note Pins
+        // DM-Only Secret Note & Encounter Pins (Filtered Strictly to Active Floor on .dcvtt!)
         if (vm.ShowDmPinsLayer)
         {
-            foreach (var pin in scene.DmPins)
+            foreach (var pin in scene.GetPinsForView(isDmView: true))
             {
                 Point pt = new(pin.MapX, pin.MapY);
                 bool sel = ReferenceEquals(pin, vm.SelectedDmPin);
+                bool hover = ReferenceEquals(pin, _hoveredPin);
                 Color pc = GridRenderer.ParseColorOrDefault(pin.ColorHex, Color.FromRgb(255, 209, 102));
 
                 var fill = new SolidColorBrush(pc);
                 fill.Freeze();
-                var ringPen = new Pen(sel ? Brushes.White : Brushes.Black, (sel ? 3.2 : 2.0) * invZoom);
+                var ringPen = new Pen(sel ? Brushes.White : (pin.RevealedToPlayers ? Brushes.LimeGreen : Brushes.Black), (sel || hover ? 3.2 : 2.0) * invZoom);
                 ringPen.Freeze();
 
-                double r = 13.0 * invZoom;
+                double r = (sel || hover ? 14.5 : 13.0) * invZoom;
                 dc.DrawEllipse(fill, ringPen, pt, r, r);
 
-                var ft = new FormattedText(
-                    pin.Code,
-                    CultureInfo.InvariantCulture,
-                    FlowDirection.LeftToRight,
-                    BadgeTypeface,
-                    11.0 * invZoom,
-                    Brushes.Black,
-                    pixelsPerDip);
+                var ft = GetCachedGlyphText(pin.Code, 10.5 * invZoom, Colors.Black, pixelsPerDip);
                 dc.DrawText(ft, new Point(pt.X - ft.Width * 0.5, pt.Y - ft.Height * 0.5));
+
+                if (hover || sel)
+                {
+                    string pillText = $"{pin.Code} [{pin.Badge}] {pin.Title}{(pin.RevealedToPlayers ? " · TV" : "")}";
+                    TacticalOverlayRenderer.DrawScreenScaledPill(
+                        dc,
+                        new Point(pt.X, pt.Y - 22.0 * invZoom),
+                        pillText,
+                        pc,
+                        invZoom,
+                        pixelsPerDip);
+                }
+            }
+        }
+
+        // World Atlas Clickable Sub-Map Pins (DM View)
+        _subMapPinHits.Clear();
+        if (scene.IsWorldMode && scene.DcvttManifest?.Canvas is { } wCanvas)
+        {
+            double scaleX = scene.PixelWidth / Math.Max(0.0001, wCanvas.WidthCells);
+            double scaleY = scene.PixelHeight / Math.Max(0.0001, wCanvas.HeightCells);
+            foreach (var sp in scene.WorldSubMapPins)
+            {
+                if (!string.IsNullOrEmpty(sp.LevelId) && scene.DmActiveFloor?.Id != sp.LevelId) continue;
+                Point pt = new(sp.X * scaleX, sp.Y * scaleY);
+                Color sc = GridRenderer.ParseColorOrDefault(sp.ColorHex, Color.FromRgb(0, 229, 255));
+                Rect hitRect = TacticalOverlayRenderer.DrawScreenScaledPill(dc, pt, $"📍 {sp.Label}", sc, invZoom, pixelsPerDip);
+                hitRect.Inflate(4.0 * invZoom, 4.0 * invZoom);
+                _subMapPinHits.Add((hitRect, sp));
             }
         }
 
@@ -575,11 +1045,18 @@ public sealed class MapViewportControl : FrameworkElement
         Point bottomLeft = ViewportMath.ScreenToMap(new Point(0, tvSize.Height), tvCam, tvSize);
 
         bool isTvOn = vm.IsPlayerWindowOpen;
+        bool isBlackout = isTvOn && vm.IsTvBlackedOut;
+        bool isFullyFogged = isTvOn && vm.IsTvFullyFoggedWarningVisible;
+
         Color frameColor = !isTvOn
             ? Color.FromRgb(124, 196, 250) // Cool blueprint sky-blue while TV is OFF (pre-aiming)
-            : (vm.TvProfile.SyncMode == TvSyncMode.PhysicalOneInch
-                ? Color.FromRgb(0, 245, 212) // Aqua-emerald for 1" Physical Lock
-                : Color.FromRgb(46, 213, 115)); // LimeGreen
+            : (isBlackout
+                ? Color.FromRgb(255, 71, 87) // Crimson when Blacked Out
+                : (isFullyFogged
+                    ? Color.FromRgb(245, 158, 11) // Amber warning when 100% covered in Fog
+                    : (vm.TvProfile.SyncMode == TvSyncMode.PhysicalOneInch
+                        ? Color.FromRgb(0, 245, 212) // Aqua-emerald for 1" Physical Lock
+                        : Color.FromRgb(46, 213, 115)))); // LimeGreen
 
         var glowPen = new Pen(new SolidColorBrush(Color.FromArgb(isTvOn ? (byte)65 : (byte)28, frameColor.R, frameColor.G, frameColor.B)), (isTvOn ? 7.0 : 4.5) * invZoom);
         glowPen.Freeze();
@@ -611,7 +1088,11 @@ public sealed class MapViewportControl : FrameworkElement
         };
         string statusPrefix = !isTvOn
             ? "OFF • PRE-AIM"
-            : (vm.IsPlayerWindowPreviewMode ? "PREVIEW" : "LIVE");
+            : (isBlackout
+                ? "BLACKED OUT • Press B"
+                : (isFullyFogged
+                    ? "100% FOGGED • Reveal or LoS Fog"
+                    : (vm.IsPlayerWindowPreviewMode ? "PREVIEW" : "LIVE")));
         string modeTag = $"✥ TV VIEW ({statusPrefix} • {syncShort} • {vm.TvProfile.RotationAngle:0}°)";
 
         Rect pillRect = TacticalOverlayRenderer.DrawScreenScaledPill(dc, topEdgeMid, modeTag, frameColor, invZoom, pixelsPerDip);
@@ -670,7 +1151,7 @@ public sealed class MapViewportControl : FrameworkElement
     {
         double ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var title = new FormattedText(
-            "Load or Drop a 4K/8K Battlemap, .dd2vtt/.uvtt, or MP4/WEBM Video Map",
+            "Load or Drop a .dcvtt Multi-Floor Bundle, 4K/8K Map, .dd2vtt/.uvtt, or MP4/WEBM Video",
             CultureInfo.InvariantCulture,
             FlowDirection.LeftToRight,
             BadgeTypeface,
@@ -679,7 +1160,7 @@ public sealed class MapViewportControl : FrameworkElement
             ppd);
 
         var sub = new FormattedText(
-            "Middle-Drag to Pan  •  Wheel to Zoom  •  Alt+Click to Ping TV  •  C to Center TV  •  F1 for Shortcuts",
+            "2-Finger Pinch/Pan or Wheel/Mid-Drag  •  Long-Press or Right-Click for Menu  •  F1 for Controls",
             CultureInfo.InvariantCulture,
             FlowDirection.LeftToRight,
             new Typeface("Segoe UI"),
@@ -693,7 +1174,10 @@ public sealed class MapViewportControl : FrameworkElement
 
     #region Hit-Testing Helpers
 
-    private bool TryGrabAoeRotationHandle(SceneViewModel scene, Point mapPt, double invZoom)
+    private double GetHitMultiplier(MouseEventArgs? e = null) =>
+        (e?.StylusDevice is not null || ViewModel?.IsTouchMode == true) ? 1.55 : 1.0;
+
+    private bool TryGrabAoeRotationHandle(SceneViewModel scene, Point mapPt, double invZoom, double hitMult = 1.0)
     {
         if (ViewModel is null || !ViewModel.ShowAoeLayer) return false;
         if (ViewModel.SelectedAoeTemplate is not { } selAoe || selAoe.Shape is not (AoeShape.Cone or AoeShape.Line or AoeShape.Cube))
@@ -704,7 +1188,7 @@ public sealed class MapViewportControl : FrameworkElement
         double dist = selAoe.Shape == AoeShape.Cube ? sizePx * 0.65 : sizePx;
         double rad = selAoe.DirectionDegrees * Math.PI / 180.0;
         Point handlePt = new(selAoe.OriginX + Math.Cos(rad) * dist, selAoe.OriginY + Math.Sin(rad) * dist);
-        if ((mapPt - handlePt).Length <= 15.0 * invZoom)
+        if ((mapPt - handlePt).Length <= 15.0 * invZoom * hitMult)
         {
             _rotatingAoe = selAoe;
             _aoeRotateStartDeg = selAoe.DirectionDegrees;
@@ -714,39 +1198,107 @@ public sealed class MapViewportControl : FrameworkElement
         return false;
     }
 
-    private DmPinModel? HitTestDmPin(SceneViewModel scene, Point mapPt, double invZoom)
+    private FormattedText GetCachedGlyphText(string text, double fontSize, Color color, double pixelsPerDip)
+    {
+        if (Math.Abs(_glyphCachePpd - pixelsPerDip) > 0.01)
+        {
+            _glyphTextCache.Clear();
+            _glyphCachePpd = pixelsPerDip;
+        }
+
+        double clampedSize = Math.Clamp(fontSize, 2.0, 240.0);
+        int sizeTenths = (int)Math.Round(clampedSize * 4.0); // Quarter-px quantization avoids churn on micro-zoom
+        uint argb = ((uint)color.A << 24) | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
+        var key = (text, sizeTenths, argb);
+
+        if (_glyphTextCache.TryGetValue(key, out var cached))
+            return cached;
+
+        if (_glyphTextCache.Count > 256)
+            _glyphTextCache.Clear();
+
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        var ft = new FormattedText(
+            text,
+            CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight,
+            BadgeTypeface,
+            sizeTenths * 0.25,
+            brush,
+            pixelsPerDip);
+        _glyphTextCache[key] = ft;
+        return ft;
+    }
+
+    private DmPinModel? HitTestDmPin(SceneViewModel scene, Point mapPt, double invZoom, double hitMult = 1.0)
     {
         if (ViewModel is null || !ViewModel.ShowDmPinsLayer) return null;
+        string? activeId = scene.IsDcvttScene ? scene.DmActiveFloor?.Id : null;
+        double maxDist = 16.5 * invZoom * hitMult;
+        double maxDistSq = maxDist * maxDist;
+
         for (int i = scene.DmPins.Count - 1; i >= 0; i--)
         {
             var pin = scene.DmPins[i];
-            if ((mapPt - new Point(pin.MapX, pin.MapY)).Length <= 16.5 * invZoom)
+            if (scene.IsDcvttScene && !string.IsNullOrEmpty(pin.LevelId) &&
+                !string.Equals(pin.LevelId, activeId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            double dx = mapPt.X - pin.MapX;
+            double dy = mapPt.Y - pin.MapY;
+            if (dx * dx + dy * dy <= maxDistSq)
                 return pin;
         }
         return null;
     }
 
-    private TokenMarkerModel? HitTestToken(SceneViewModel scene, Point mapPt, double invZoom)
+    private RuntimePortalModel? HitTestPortal(Point mapPt, double extraPadMap = 0.0)
+    {
+        for (int i = _portalHits.Count - 1; i >= 0; i--)
+        {
+            Rect r = _portalHits[i].MapHitRect;
+            if (extraPadMap > 0.0) r.Inflate(extraPadMap, extraPadMap);
+            if (r.Contains(mapPt))
+                return _portalHits[i].Portal;
+        }
+        return null;
+    }
+
+    private DcvttSubMapPin? HitTestSubMapPin(Point mapPt, double extraPadMap = 0.0)
+    {
+        for (int i = _subMapPinHits.Count - 1; i >= 0; i--)
+        {
+            Rect r = _subMapPinHits[i].MapHitRect;
+            if (extraPadMap > 0.0) r.Inflate(extraPadMap, extraPadMap);
+            if (r.Contains(mapPt))
+                return _subMapPinHits[i].Pin;
+        }
+        return null;
+    }
+
+    private TokenMarkerModel? HitTestToken(SceneViewModel scene, Point mapPt, double invZoom, double hitMult = 1.0)
     {
         if (ViewModel is null || !ViewModel.ShowTokensLayer) return null;
         double cellPx = Math.Max(8.0, scene.Grid.PixelsPerCell);
         for (int i = scene.Tokens.Count - 1; i >= 0; i--)
         {
             var tok = scene.Tokens[i];
-            double hitR = Math.Max(14.0 * invZoom, tok.SizeCells * cellPx * 0.52);
+            double hitR = Math.Max(14.0 * invZoom * hitMult, tok.SizeCells * cellPx * 0.52);
             if ((mapPt - new Point(tok.MapX, tok.MapY)).Length <= hitR)
                 return tok;
         }
         return null;
     }
 
-    private AoeTemplateModel? HitTestAoeOrigin(SceneViewModel scene, Point mapPt, double invZoom)
+    private AoeTemplateModel? HitTestAoeOrigin(SceneViewModel scene, Point mapPt, double invZoom, double hitMult = 1.0)
     {
         if (ViewModel is null || !ViewModel.ShowAoeLayer) return null;
         for (int i = scene.AoeTemplates.Count - 1; i >= 0; i--)
         {
             var aoe = scene.AoeTemplates[i];
-            if ((mapPt - new Point(aoe.OriginX, aoe.OriginY)).Length <= 24.0 * invZoom)
+            if ((mapPt - new Point(aoe.OriginX, aoe.OriginY)).Length <= 24.0 * invZoom * hitMult)
                 return aoe;
         }
         return null;
@@ -839,13 +1391,202 @@ public sealed class MapViewportControl : FrameworkElement
         ViewModel.DmCamera = ViewportMath.ZoomAroundScreenPoint(ViewModel.DmCamera, RenderSize, cursorScreen, zoomFactor);
     }
 
+    #region Multi-Touch Pinch-Zoom, 2-Finger Pan & Long-Press Context Menu
+
+    protected override void OnTouchDown(TouchEventArgs e)
+    {
+        base.OnTouchDown(e);
+        if (!IsDmView || ViewModel is null) return;
+        Focus();
+
+        Point pt = e.GetTouchPoint(this).Position;
+        var outcome = _touchProcessor.OnTouchDown(e.TouchDevice.Id, pt, DateTime.UtcNow);
+
+        if (outcome.StartLongPressTimer)
+        {
+            _longPressTimer.Stop();
+            _longPressTimer.Start();
+        }
+
+        if (outcome.EnteredMultiTouch)
+        {
+            _longPressTimer.Stop();
+            EndOrAbortActiveSingleTouchAction(rollbackUndo: outcome.ShouldCancelRecentSingleStroke);
+            e.Handled = true;
+        }
+        else if (_touchProcessor.IsSuppressingPointerTool)
+        {
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnTouchMove(TouchEventArgs e)
+    {
+        base.OnTouchMove(e);
+        if (!IsDmView || ViewModel is null) return;
+
+        Point pt = e.GetTouchPoint(this).Position;
+        var outcome = _touchProcessor.OnTouchMove(e.TouchDevice.Id, pt);
+
+        if (outcome.CancelLongPress)
+        {
+            _longPressTimer.Stop();
+        }
+
+        if (outcome.HasManipulationDelta)
+        {
+            ViewModel.DmCamera = ViewportMath.ApplyTouchManipulation(
+                ViewModel.DmCamera,
+                RenderSize,
+                outcome.PrevMidpoint,
+                outcome.CurrMidpoint,
+                outcome.ScaleRatio);
+            e.Handled = true;
+        }
+        else if (_touchProcessor.IsSuppressingPointerTool)
+        {
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnTouchUp(TouchEventArgs e)
+    {
+        base.OnTouchUp(e);
+        if (!IsDmView) return;
+
+        bool wasSuppressing = _touchProcessor.IsSuppressingPointerTool;
+        _longPressTimer.Stop();
+        _touchProcessor.OnTouchUpOrLeave(e.TouchDevice.Id);
+
+        if (wasSuppressing)
+        {
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnTouchLeave(TouchEventArgs e)
+    {
+        base.OnTouchLeave(e);
+        if (!IsDmView) return;
+
+        _longPressTimer.Stop();
+        _touchProcessor.OnTouchUpOrLeave(e.TouchDevice.Id);
+    }
+
+    protected override void OnLostTouchCapture(TouchEventArgs e)
+    {
+        base.OnLostTouchCapture(e);
+        if (!IsDmView) return;
+
+        _longPressTimer.Stop();
+        _touchProcessor.OnTouchUpOrLeave(e.TouchDevice.Id);
+    }
+
+    private void OnLongPressTimerTick(object? sender, EventArgs e)
+    {
+        _longPressTimer.Stop();
+        if (!IsDmView || ViewModel?.StagedScene is not { } scene) return;
+
+        Point? screenPtOpt = _touchProcessor.TryTriggerLongPress(DateTime.UtcNow);
+        if (screenPtOpt is not Point screenPt) return;
+
+        EndOrAbortActiveSingleTouchAction(rollbackUndo: true);
+
+        Point mapPt = ViewportMath.ScreenToMap(screenPt, ViewModel.DmCamera, RenderSize);
+        double invZoom = 1.0 / Math.Max(0.04, ViewModel.DmCamera.Zoom);
+        double extraPad = 8.0 * invZoom;
+
+        if (ViewModel.ShowDmRoomBadges && ViewModel.ActiveTool != DmToolMode.RoomPrep)
+        {
+            for (int i = _roomBadgeHits.Count - 1; i >= 0; i--)
+            {
+                Rect r = _roomBadgeHits[i].MapHitRect;
+                r.Inflate(extraPad, extraPad);
+                if (r.Contains(mapPt))
+                {
+                    ShowRoomContextMenu(scene, _roomBadgeHits[i].Room, screenPt);
+                    return;
+                }
+            }
+        }
+
+        ShowCanvasOrElementContextMenu(scene, mapPt, invZoom, hitMult: 1.55, anchorScreenPt: screenPt);
+    }
+
+    private void EndOrAbortActiveSingleTouchAction(bool rollbackUndo)
+    {
+        var vm = ViewModel;
+        if (vm is null) return;
+
+        if (_isPaintingFogBrush)
+        {
+            _isPaintingFogBrush = false;
+            vm.StagedScene?.FogEngine?.EndBrushStroke();
+            ReleaseMouseCapture();
+            if (rollbackUndo) vm.Undo();
+            else vm.RefreshTvVisibilityBannerState();
+        }
+
+        if (_isDraggingFogBox)
+        {
+            _isDraggingFogBox = false;
+            ReleaseMouseCapture();
+        }
+
+        if (_activePencilStroke is not null)
+        {
+            var finished = _activePencilStroke;
+            _activePencilStroke = null;
+            ReleaseMouseCapture();
+            if (!rollbackUndo && finished.Points.Count > 1)
+                vm.AddPencilStrokeWithHistory(finished);
+        }
+
+        if (_isLeftCanvasPanning || _isDraggingTvFrame || _align3x3DragMode != 0)
+        {
+            _isLeftCanvasPanning = false;
+            _isDraggingTvFrame = false;
+            _align3x3DragMode = 0;
+            Cursor = Cursors.Arrow;
+            ReleaseMouseCapture();
+        }
+
+        if (_draggingToken is not null || _draggingAoeOrigin is not null || _rotatingAoe is not null || _draggingPin is not null)
+        {
+            bool wasNew = _isNewPlacementDrag;
+            _draggingToken = null;
+            _draggingAoeOrigin = null;
+            _rotatingAoe = null;
+            _draggingPin = null;
+            _isNewPlacementDrag = false;
+            ReleaseMouseCapture();
+            if (rollbackUndo && wasNew) vm.Undo();
+        }
+
+        if (rollbackUndo && _polygonDraftPoints.Count > 0 && (DateTime.UtcNow - _lastPolygonVertexAddedUtc).TotalMilliseconds <= 260.0)
+        {
+            _polygonDraftPoints.RemoveAt(_polygonDraftPoints.Count - 1);
+            vm.UpdatePolygonDraftCount(_polygonDraftPoints.Count);
+        }
+
+        InvalidateVisual();
+    }
+
+    #endregion
+
     protected override void OnMouseDown(MouseButtonEventArgs e)
     {
         base.OnMouseDown(e);
         if (!IsDmView || ViewModel is null) return;
+        if (e.StylusDevice is not null && _touchProcessor.IsSuppressingPointerTool)
+        {
+            e.Handled = true;
+            return;
+        }
         Focus();
 
         Point screenPt = e.GetPosition(this);
+        double hitMult = GetHitMultiplier(e);
 
         // Middle mouse button ALWAYS pans (Ctrl+Middle pans TV directly!)
         if (e.ChangedButton == MouseButton.Middle)
@@ -873,6 +1614,7 @@ public sealed class MapViewportControl : FrameworkElement
 
         Point mapPt = ViewportMath.ScreenToMap(screenPt, ViewModel.DmCamera, RenderSize);
         double invZoom = 1.0 / Math.Max(0.04, ViewModel.DmCamera.Zoom);
+        double extraPad = hitMult > 1.0 ? 8.0 * invZoom : 0.0;
 
         // Alt + LeftClick triggers Ping from ANY tool!
         if (e.ChangedButton == MouseButton.Left && (Keyboard.Modifiers & ModifierKeys.Alt) != 0)
@@ -898,18 +1640,22 @@ public sealed class MapViewportControl : FrameworkElement
         if (e.ChangedButton == MouseButton.Left
             && ViewModel.ShowTvFrameGuide
             && ReferenceEquals(scene, ViewModel.LiveTvScene)
-            && _tvBadgeMapHitRect is Rect tvBadgeRect
-            && tvBadgeRect.Contains(mapPt))
+            && _tvBadgeMapHitRect is Rect tvBadgeRect)
         {
-            if (ViewModel.TvProfile.SyncMode == TvSyncMode.MirrorDm)
-                ViewModel.TvProfile.SyncMode = TvSyncMode.IndependentTv;
+            Rect expandedTvRect = tvBadgeRect;
+            if (extraPad > 0.0) expandedTvRect.Inflate(extraPad, extraPad);
+            if (expandedTvRect.Contains(mapPt))
+            {
+                if (ViewModel.TvProfile.SyncMode == TvSyncMode.MirrorDm)
+                    ViewModel.TvProfile.SyncMode = TvSyncMode.IndependentTv;
 
-            _isDraggingTvFrame = true;
-            _tvFrameGrabMapOffset = new Point(ViewModel.TvCamera.CenterMapX, ViewModel.TvCamera.CenterMapY) - mapPt;
-            Cursor = Cursors.SizeAll;
-            CaptureMouse();
-            e.Handled = true;
-            return;
+                _isDraggingTvFrame = true;
+                _tvFrameGrabMapOffset = new Point(ViewModel.TvCamera.CenterMapX, ViewModel.TvCamera.CenterMapY) - mapPt;
+                Cursor = Cursors.SizeAll;
+                CaptureMouse();
+                e.Handled = true;
+                return;
+            }
         }
 
         // Check clickable 1-Click Room Badges first!
@@ -917,7 +1663,9 @@ public sealed class MapViewportControl : FrameworkElement
         {
             for (int i = _roomBadgeHits.Count - 1; i >= 0; i--)
             {
-                if (_roomBadgeHits[i].MapHitRect.Contains(mapPt))
+                Rect r = _roomBadgeHits[i].MapHitRect;
+                if (extraPad > 0.0) r.Inflate(extraPad, extraPad);
+                if (r.Contains(mapPt))
                 {
                     var room = _roomBadgeHits[i].Room;
                     if (e.ChangedButton == MouseButton.Left)
@@ -938,6 +1686,26 @@ public sealed class MapViewportControl : FrameworkElement
             }
         }
 
+        // Interactive .dcvtt Portals (click/tap door handle directly from Select, FogBrush, or placement tools!) & World SubMap Pins
+        bool allowPortalClick = ViewModel.ActiveTool is DmToolMode.PanSelect or DmToolMode.FogBrush
+            or DmToolMode.PlaceToken or DmToolMode.PlaceAoe or DmToolMode.PlaceDmPin;
+        if (e.ChangedButton == MouseButton.Left && allowPortalClick)
+        {
+            if (HitTestPortal(mapPt, extraPad) is { } clickedPortal)
+            {
+                ViewModel.TogglePortalClosed(scene, clickedPortal);
+                e.Handled = true;
+                return;
+            }
+
+            if (ViewModel.ActiveTool == DmToolMode.PanSelect && HitTestSubMapPin(mapPt, extraPad) is { } clickedSubPin)
+            {
+                _ = ViewModel.JumpToWorldSubMapPinAsync(clickedSubPin);
+                e.Handled = true;
+                return;
+            }
+        }
+
         // Universal Right-Click Context Menu (except when FogBrush right-drags inverse fog or Polygon draft is closing)
         if (e.ChangedButton == MouseButton.Right)
         {
@@ -953,7 +1721,7 @@ public sealed class MapViewportControl : FrameworkElement
             }
             else
             {
-                ShowCanvasOrElementContextMenu(scene, mapPt, invZoom);
+                ShowCanvasOrElementContextMenu(scene, mapPt, invZoom, hitMult);
                 e.Handled = true;
                 return;
             }
@@ -963,7 +1731,7 @@ public sealed class MapViewportControl : FrameworkElement
         switch (ViewModel.ActiveTool)
         {
             case DmToolMode.PanSelect:
-                HandlePanSelectMouseDown(e, screenPt, mapPt, invZoom, scene);
+                HandlePanSelectMouseDown(e, screenPt, mapPt, invZoom, scene, hitMult);
                 break;
 
             case DmToolMode.FogBrush:
@@ -978,6 +1746,7 @@ public sealed class MapViewportControl : FrameworkElement
                     scene.RecordFogHistoryStep("Fog Brush");
                     ViewModel.HasUnsavedChanges = true;
                     ViewModel.NotifyUndoRedoChanged();
+                    ViewModel.RefreshTvVisibilityBannerState();
                     CaptureMouse();
                     InvalidateVisual();
                     e.Handled = true;
@@ -998,14 +1767,14 @@ public sealed class MapViewportControl : FrameworkElement
 
             case DmToolMode.FogPolygon:
             case DmToolMode.RoomPrep:
-                HandlePolygonToolMouseDown(e, mapPt, invZoom, scene);
+                HandlePolygonToolMouseDown(e, mapPt, invZoom, scene, hitMult);
                 break;
 
             case DmToolMode.GridAlign3x3:
                 if (e.ChangedButton == MouseButton.Left)
                 {
                     Ensure3x3BoxInitialized(scene);
-                    double handleR = 14.0 * invZoom;
+                    double handleR = 14.0 * invZoom * hitMult;
                     if ((mapPt - _align3x3Rect.BottomRight).Length <= handleR)
                         _align3x3DragMode = 2;
                     else if ((mapPt - _align3x3Rect.TopLeft).Length <= handleR)
@@ -1065,14 +1834,14 @@ public sealed class MapViewportControl : FrameworkElement
             case DmToolMode.PlaceAoe:
                 if (e.ChangedButton == MouseButton.Left)
                 {
-                    if (TryGrabAoeRotationHandle(scene, mapPt, invZoom))
+                    if (TryGrabAoeRotationHandle(scene, mapPt, invZoom, hitMult))
                     {
                         CaptureMouse();
                         e.Handled = true;
                         return;
                     }
 
-                    if (HitTestAoeOrigin(scene, mapPt, invZoom) is { } existingAoe)
+                    if (HitTestAoeOrigin(scene, mapPt, invZoom, hitMult) is { } existingAoe)
                     {
                         ViewModel.SelectedAoeTemplate = existingAoe;
                         ViewModel.SelectedToken = null;
@@ -1098,7 +1867,7 @@ public sealed class MapViewportControl : FrameworkElement
             case DmToolMode.PlaceToken:
                 if (e.ChangedButton == MouseButton.Left)
                 {
-                    if (HitTestToken(scene, mapPt, invZoom) is { } existingTok)
+                    if (HitTestToken(scene, mapPt, invZoom, hitMult) is { } existingTok)
                     {
                         ViewModel.SelectedToken = existingTok;
                         ViewModel.SelectedAoeTemplate = null;
@@ -1125,7 +1894,7 @@ public sealed class MapViewportControl : FrameworkElement
             case DmToolMode.PlaceDmPin:
                 if (e.ChangedButton == MouseButton.Left)
                 {
-                    if (HitTestDmPin(scene, mapPt, invZoom) is { } existingPin)
+                    if (HitTestDmPin(scene, mapPt, invZoom, hitMult) is { } existingPin)
                     {
                         ViewModel.SelectedDmPin = existingPin;
                         ViewModel.SelectedToken = null;
@@ -1151,13 +1920,13 @@ public sealed class MapViewportControl : FrameworkElement
         }
     }
 
-    private void HandlePanSelectMouseDown(MouseButtonEventArgs e, Point screenPt, Point mapPt, double invZoom, SceneViewModel scene)
+    private void HandlePanSelectMouseDown(MouseButtonEventArgs e, Point screenPt, Point mapPt, double invZoom, SceneViewModel scene, double hitMult = 1.0)
     {
         var vm = ViewModel!;
         if (e.ChangedButton != MouseButton.Left) return;
 
         // 1. Check Selected AoE rotation handle
-        if (TryGrabAoeRotationHandle(scene, mapPt, invZoom))
+        if (TryGrabAoeRotationHandle(scene, mapPt, invZoom, hitMult))
         {
             CaptureMouse();
             e.Handled = true;
@@ -1165,7 +1934,7 @@ public sealed class MapViewportControl : FrameworkElement
         }
 
         // 2. Check DM Pins
-        if (HitTestDmPin(scene, mapPt, invZoom) is { } pin)
+        if (HitTestDmPin(scene, mapPt, invZoom, hitMult) is { } pin)
         {
             vm.SelectedDmPin = pin;
             vm.SelectedToken = null;
@@ -1180,7 +1949,7 @@ public sealed class MapViewportControl : FrameworkElement
         }
 
         // 3. Check Tokens / Rings
-        if (HitTestToken(scene, mapPt, invZoom) is { } tok)
+        if (HitTestToken(scene, mapPt, invZoom, hitMult) is { } tok)
         {
             vm.SelectedToken = tok;
             vm.SelectedAoeTemplate = null;
@@ -1195,7 +1964,7 @@ public sealed class MapViewportControl : FrameworkElement
         }
 
         // 4. Check AoE Template origins (or body if hovered)
-        var aoeHit = HitTestAoeOrigin(scene, mapPt, invZoom) ?? HitTestHoveredAoe(scene, mapPt, invZoom);
+        var aoeHit = HitTestAoeOrigin(scene, mapPt, invZoom, hitMult) ?? HitTestHoveredAoe(scene, mapPt, invZoom);
         if (aoeHit is not null)
         {
             vm.SelectedAoeTemplate = aoeHit;
@@ -1235,7 +2004,7 @@ public sealed class MapViewportControl : FrameworkElement
         e.Handled = true;
     }
 
-    private void HandlePolygonToolMouseDown(MouseButtonEventArgs e, Point mapPt, double invZoom, SceneViewModel scene)
+    private void HandlePolygonToolMouseDown(MouseButtonEventArgs e, Point mapPt, double invZoom, SceneViewModel scene, double hitMult = 1.0)
     {
         if (e.ChangedButton != MouseButton.Left) return;
 
@@ -1250,7 +2019,7 @@ public sealed class MapViewportControl : FrameworkElement
         if (_polygonDraftPoints.Count >= 3)
         {
             Point first = new(_polygonDraftPoints[0].X, _polygonDraftPoints[0].Y);
-            if ((mapPt - first).Length <= 14.0 * invZoom)
+            if ((mapPt - first).Length <= 14.0 * invZoom * hitMult)
             {
                 CommitPolygonDraft(scene);
                 e.Handled = true;
@@ -1259,6 +2028,8 @@ public sealed class MapViewportControl : FrameworkElement
         }
 
         _polygonDraftPoints.Add(new Point2D(mapPt.X, mapPt.Y));
+        _lastPolygonVertexAddedUtc = DateTime.UtcNow;
+        ViewModel?.UpdatePolygonDraftCount(_polygonDraftPoints.Count);
         InvalidateVisual();
         e.Handled = true;
     }
@@ -1269,12 +2040,14 @@ public sealed class MapViewportControl : FrameworkElement
         if (vm is null || _polygonDraftPoints.Count < 3)
         {
             _polygonDraftPoints.Clear();
+            vm?.UpdatePolygonDraftCount(0);
             InvalidateVisual();
             return;
         }
 
         var copy = _polygonDraftPoints.ToList();
         _polygonDraftPoints.Clear();
+        vm.UpdatePolygonDraftCount(0);
 
         if (vm.ActiveTool == DmToolMode.RoomPrep)
         {
@@ -1290,7 +2063,7 @@ public sealed class MapViewportControl : FrameworkElement
                 $"Create {room.Name}",
                 undoAction: () => scene.Rooms.Remove(room),
                 redoAction: () => scene.Rooms.Add(room));
-            vm.StatusMessage = $"Created clickable '{room.Name}'. Click its badge anytime to reveal/hide!";
+            vm.StatusMessage = $"Created clickable '{room.Name}'. Tap or click its badge anytime to reveal/hide!";
         }
         else if (scene.FogEngine is not null)
         {
@@ -1300,6 +2073,7 @@ public sealed class MapViewportControl : FrameworkElement
         }
 
         vm.HasUnsavedChanges = true;
+        vm.RefreshTvVisibilityBannerState();
         InvalidateVisual();
     }
 
@@ -1307,6 +2081,11 @@ public sealed class MapViewportControl : FrameworkElement
     {
         base.OnMouseMove(e);
         if (!IsDmView || ViewModel is null) return;
+        if (e.StylusDevice is not null && _touchProcessor.IsSuppressingPointerTool)
+        {
+            e.Handled = true;
+            return;
+        }
 
         Point screenPt = e.GetPosition(this);
 
@@ -1354,14 +2133,14 @@ public sealed class MapViewportControl : FrameworkElement
         if (_isPaintingFogBrush && scene.FogEngine is not null)
         {
             scene.FogEngine.ContinueBrushStroke(mapPt, ViewModel.FogBrushRadius, _activeBrushOp, ViewModel.FogFeatherSoftness);
-            InvalidateVisual();
+            ScheduleInteractiveRepaint();
             return;
         }
 
         if (_isDraggingFogBox)
         {
             _fogBoxCurrentMapPt = mapPt;
-            InvalidateVisual();
+            ScheduleInteractiveRepaint();
             return;
         }
 
@@ -1443,18 +2222,28 @@ public sealed class MapViewportControl : FrameworkElement
             return;
         }
 
-        // Hover feedback: cursor on TV VIEW badge + hovered AoE pill
+        // Hover feedback: cursor on TV VIEW badge, clickable portals, DM encounter pins & hovered AoE pill
         double invZoom = 1.0 / Math.Max(0.04, ViewModel.DmCamera.Zoom);
         bool overTvBadge = _tvBadgeMapHitRect is Rect bRect && bRect.Contains(mapPt);
-        Cursor = overTvBadge ? Cursors.SizeAll : Cursors.Arrow;
 
+        var newHoverPortal = HitTestPortal(mapPt);
+        var newHoverPin = HitTestDmPin(scene, mapPt, invZoom);
         var newHoverAoe = HitTestHoveredAoe(scene, mapPt, invZoom);
-        bool hoverChanged = !ReferenceEquals(_hoveredAoe, newHoverAoe);
+
+        Cursor = overTvBadge ? Cursors.SizeAll : (newHoverPortal is not null || newHoverPin is not null ? Cursors.Hand : Cursors.Arrow);
+
+        bool hoverChanged =
+            !ReferenceEquals(_hoveredAoe, newHoverAoe) ||
+            !ReferenceEquals(_hoveredPin, newHoverPin) ||
+            !ReferenceEquals(_hoveredPortal, newHoverPortal);
+
         _hoveredAoe = newHoverAoe;
+        _hoveredPin = newHoverPin;
+        _hoveredPortal = newHoverPortal;
 
         if (hoverChanged || ViewModel.ActiveTool is DmToolMode.FogBrush or DmToolMode.FogPolygon or DmToolMode.RoomPrep)
         {
-            InvalidateVisual();
+            ScheduleInteractiveRepaint();
         }
     }
 
@@ -1462,6 +2251,11 @@ public sealed class MapViewportControl : FrameworkElement
     {
         base.OnMouseUp(e);
         if (!IsDmView || ViewModel is null) return;
+        if (e.StylusDevice is not null && _touchProcessor.IsSuppressingPointerTool)
+        {
+            e.Handled = true;
+            return;
+        }
 
         if (e.ChangedButton == MouseButton.Middle && (_isMiddlePanning || _isCtrlMiddlePanningTv))
         {
@@ -1469,6 +2263,7 @@ public sealed class MapViewportControl : FrameworkElement
             _isCtrlMiddlePanningTv = false;
             Cursor = Cursors.Arrow;
             ReleaseMouseCapture();
+            InvalidateVisual();
             e.Handled = true;
             return;
         }
@@ -1478,6 +2273,7 @@ public sealed class MapViewportControl : FrameworkElement
             _isLeftCanvasPanning = false;
             Cursor = Cursors.Arrow;
             ReleaseMouseCapture();
+            InvalidateVisual();
         }
 
         if (_isDraggingTvFrame)
@@ -1486,6 +2282,7 @@ public sealed class MapViewportControl : FrameworkElement
             Cursor = Cursors.Arrow;
             ViewModel.HasUnsavedChanges = true;
             ReleaseMouseCapture();
+            InvalidateVisual();
         }
 
         if (_isPaintingFogBrush)
@@ -1493,6 +2290,7 @@ public sealed class MapViewportControl : FrameworkElement
             _isPaintingFogBrush = false;
             ViewModel.StagedScene?.FogEngine?.EndBrushStroke();
             ReleaseMouseCapture();
+            ViewModel.RefreshTvVisibilityBannerState();
             InvalidateVisual();
         }
 
@@ -1507,6 +2305,7 @@ public sealed class MapViewportControl : FrameworkElement
                 ViewModel.StagedScene.RecordFogHistoryStep("Fog Box");
                 ViewModel.HasUnsavedChanges = true;
                 ViewModel.NotifyUndoRedoChanged();
+                ViewModel.RefreshTvVisibilityBannerState();
             }
             InvalidateVisual();
         }
@@ -1595,6 +2394,8 @@ public sealed class MapViewportControl : FrameworkElement
         base.OnMouseLeave(e);
         _hoverMapPoint = null;
         _hoveredAoe = null;
+        _hoveredPin = null;
+        _hoveredPortal = null;
         if (IsDmView) InvalidateVisual();
     }
 
@@ -1608,6 +2409,7 @@ public sealed class MapViewportControl : FrameworkElement
             if (_polygonDraftPoints.Count > 0)
             {
                 _polygonDraftPoints.Clear();
+                ViewModel.UpdatePolygonDraftCount(0);
                 InvalidateVisual();
                 e.Handled = true;
             }
@@ -1663,7 +2465,19 @@ public sealed class MapViewportControl : FrameworkElement
         }
     }
 
-    private void ShowRoomContextMenu(SceneViewModel scene, FogRoomRegion room)
+    private void OpenContextMenuAt(ContextMenu menu, Point? anchorScreenPt)
+    {
+        if (anchorScreenPt is Point sp)
+        {
+            menu.PlacementTarget = this;
+            menu.Placement = PlacementMode.RelativePoint;
+            menu.HorizontalOffset = sp.X;
+            menu.VerticalOffset = sp.Y;
+        }
+        menu.IsOpen = true;
+    }
+
+    private void ShowRoomContextMenu(SceneViewModel scene, FogRoomRegion room, Point? anchorScreenPt = null)
     {
         var vm = ViewModel;
         var menu = new ContextMenu();
@@ -1685,37 +2499,65 @@ public sealed class MapViewportControl : FrameworkElement
         menu.Items.Add(centerTvItem);
         menu.Items.Add(new Separator());
         menu.Items.Add(deleteItem);
-        menu.IsOpen = true;
+        OpenContextMenuAt(menu, anchorScreenPt);
     }
 
-    private void ShowCanvasOrElementContextMenu(SceneViewModel scene, Point mapPt, double invZoom)
+    private void ShowCanvasOrElementContextMenu(SceneViewModel scene, Point mapPt, double invZoom, double hitMult = 1.0, Point? anchorScreenPt = null)
     {
         var vm = ViewModel;
         if (vm is null) return;
 
         var menu = new ContextMenu();
+        double extraPad = hitMult > 1.0 ? 8.0 * invZoom : 0.0;
 
-        if (HitTestDmPin(scene, mapPt, invZoom) is { } pin)
+        if (HitTestPortal(mapPt, extraPad) is { } portal)
+        {
+            var toggleOpen = new MenuItem { Header = portal.Closed ? "Open Door / Portal" : "Close Door / Portal" };
+            toggleOpen.Click += (_, _) => vm.TogglePortalClosed(scene, portal);
+
+            var toggleLock = new MenuItem { Header = "Locked", IsCheckable = true, IsChecked = portal.Locked };
+            toggleLock.Click += (_, _) => vm.TogglePortalLocked(scene, portal);
+
+            var toggleLight = new MenuItem { Header = "Blocks Light When Closed", IsCheckable = true, IsChecked = portal.BlocksLightWhenClosed };
+            toggleLight.Click += (_, _) => vm.TogglePortalBlocksLight(scene, portal);
+
+            var centerItem = new MenuItem { Header = "Center TV View Here" };
+            centerItem.Click += (_, _) => vm.CenterTvAtMapPoint(new Point(portal.Position.X, portal.Position.Y));
+
+            menu.Items.Add(toggleOpen);
+            menu.Items.Add(toggleLock);
+            menu.Items.Add(toggleLight);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(centerItem);
+            OpenContextMenuAt(menu, anchorScreenPt);
+            return;
+        }
+
+        if (HitTestDmPin(scene, mapPt, invZoom, hitMult) is { } pin)
         {
             vm.SelectedDmPin = pin;
             var inspectItem = new MenuItem { Header = $"Inspect Pin '{pin.Code}: {pin.Title}'" };
             inspectItem.Click += (_, _) => vm.IsRightInspectorExpanded = true;
 
+            var revealItem = new MenuItem { Header = "Reveal Pin to Players on TV", IsCheckable = true, IsChecked = pin.RevealedToPlayers };
+            revealItem.Click += (_, _) => vm.TogglePinRevealedToPlayers(pin);
+
             var centerItem = new MenuItem { Header = "Center TV View Here" };
             centerItem.Click += (_, _) => vm.CenterTvAtMapPoint(new Point(pin.MapX, pin.MapY));
 
-            var delItem = new MenuItem { Header = "Delete Secret Pin" };
+            var delItem = new MenuItem { Header = "Delete DM Pin" };
             delItem.Click += (_, _) => vm.DeleteDmPin(pin);
 
             menu.Items.Add(inspectItem);
+            menu.Items.Add(revealItem);
             menu.Items.Add(centerItem);
             menu.Items.Add(new Separator());
             menu.Items.Add(delItem);
-            menu.IsOpen = true;
+            OpenContextMenuAt(menu, anchorScreenPt);
             return;
         }
 
-        if (HitTestToken(scene, mapPt, invZoom) is { } tok)
+        if (HitTestToken(scene, mapPt, invZoom, hitMult) is { } tok)
         {
             vm.SelectedToken = tok;
 
@@ -1757,11 +2599,11 @@ public sealed class MapViewportControl : FrameworkElement
             menu.Items.Add(new Separator());
             menu.Items.Add(delItem);
             menu.Items.Add(clearAllItem);
-            menu.IsOpen = true;
+            OpenContextMenuAt(menu, anchorScreenPt);
             return;
         }
 
-        var hitAoe = HitTestAoeOrigin(scene, mapPt, invZoom) ?? HitTestHoveredAoe(scene, mapPt, invZoom);
+        var hitAoe = HitTestAoeOrigin(scene, mapPt, invZoom, hitMult) ?? HitTestHoveredAoe(scene, mapPt, invZoom);
         if (hitAoe is not null)
         {
             vm.SelectedAoeTemplate = hitAoe;
@@ -1783,11 +2625,11 @@ public sealed class MapViewportControl : FrameworkElement
             menu.Items.Add(new Separator());
             menu.Items.Add(delItem);
             menu.Items.Add(clearAllItem);
-            menu.IsOpen = true;
+            OpenContextMenuAt(menu, anchorScreenPt);
             return;
         }
 
-        // Empty map canvas right-click menu
+        // Empty map canvas right-click / long-press menu
         var centerHere = new MenuItem { Header = "Center TV View Here", InputGestureText = "C" };
         centerHere.Click += (_, _) => vm.CenterTvAtMapPoint(mapPt);
 
@@ -1807,9 +2649,27 @@ public sealed class MapViewportControl : FrameworkElement
         menu.Items.Add(pingHere);
         menu.Items.Add(fitItem);
         menu.Items.Add(new Separator());
+
+        if (scene.IsDcvttScene && scene.DmActiveFloor is { Walls.Count: > 0 })
+        {
+            var revealRoom = new MenuItem { Header = "🪣 Reveal Enclosed Room Here" };
+            revealRoom.Click += (_, _) => vm.RevealOrHideEnclosedRoomAt(scene, mapPt, FogPaintOperation.Reveal);
+
+            var hideRoom = new MenuItem { Header = "🌑 Hide Enclosed Room Here" };
+            hideRoom.Click += (_, _) => vm.RevealOrHideEnclosedRoomAt(scene, mapPt, FogPaintOperation.Hide);
+
+            var revealOutside = new MenuItem { Header = "🌤 Reveal Outside (Keep Closed Rooms Fogged)" };
+            revealOutside.Click += (_, _) => vm.RevealExteriorFog();
+
+            menu.Items.Add(revealRoom);
+            menu.Items.Add(hideRoom);
+            menu.Items.Add(revealOutside);
+            menu.Items.Add(new Separator());
+        }
+
         menu.Items.Add(revealAll);
         menu.Items.Add(hideAll);
-        menu.IsOpen = true;
+        OpenContextMenuAt(menu, anchorScreenPt);
     }
 
     #endregion

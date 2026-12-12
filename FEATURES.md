@@ -1,13 +1,13 @@
-# DiceChaosDisplay — Website & Product Feature Reference
+# Dice Chaos Display — Website & Product Feature Reference
 
 ## 1. Product Positioning & Copy-Ready Blurbs
 
 - **One-Line Tagline Options:**
   - *"Zero-lag 4K/8K battlemaps, animated video scenes, and true 1-inch physical miniature scale for tabletop TVs."*
-  - *"The native Windows DM Studio built specifically for playing D&D and TTRPGs with real miniatures on a TV."*
+  - *"The native Windows tabletop battlemap display built specifically for playing D&D and TTRPGs with real miniatures on a TV."*
   - *"Bring your tabletop TV to life—instant Fog of War, exact 1-inch mini calibration, and zero browser lag."*
 - **Short Website Summary:**
-  - **DiceChaosDisplay** is a native, offline-first Windows desktop application designed for Dungeon Masters and Game Masters who run in-person tabletop RPGs on a flat-screen TV, digital gaming table, or projector. It pairs a private **DM Studio** control screen with a borderless **Player TV Display**, delivering smooth 60 FPS 4K/8K static and animated battlemaps, instant feathered Fog of War, 1-click room reveals, true 1-inch physical miniature scaling, and glowing under-miniature condition and spell overlays—with no subscriptions, no accounts, and no web-browser stutter.
+  - **Dice Chaos Display** is a native, offline-first Windows desktop application designed for Dungeon Masters and Game Masters who run in-person tabletop RPGs on a flat-screen TV, digital gaming table, or projector. It pairs a private **DM Control Screen** with a borderless **Player TV Display**, delivering smooth 4K/8K static and animated battlemaps, instant feathered Fog of War, 1-click room reveals, true 1-inch physical miniature scaling, and glowing under-miniature condition and spell overlays—with no subscriptions, no accounts, and no web-browser stutter.
 - **Core Design Philosophy:**
   - **Built by Dice Chaos ([dicechaos.com](https://dicechaos.com)) for Real Dice & Physical Minis:** Crafted around real handcrafted polyhedral dice and physical miniatures sitting on TV glass—enhancing in-person tabletop play instead of forcing players into browser tabs or monthly VTT subscriptions.
   - **Part of the 4-App Dice Chaos Tabletop Suite:** Built side-by-side with **[Dice Chaos Maps](https://github.com/dicechaos/DiceChaosMaps)** (free, open-source offline TTRPG battlemap & world atlas cartography studio with true 1-inch tabletop TV & `.dd2vtt` export), **[Dice Chaos Connections](https://github.com/dicechaos/DiceChaosConnections)** (offline campaign mind-map, faction/conspiracy board, and 2nd-screen lore display), and **[Dice Chaos Masters](https://github.com/dicechaos/DiceChaosMasters)** (free offline parametric 3D polyhedral dice master, matched insert blank & MSLA resin support studio)—forge custom dice masters in *Masters*, organize your world in *Connections*, paint multi-story battlemaps & world atlases in *Maps*, and run them under real handmade resin dice and miniatures on TV glass in *Display*!
@@ -15,10 +15,10 @@
 
 ---
 
-## 2. Dual-Screen DM Studio & Player TV Broadcast System
+## 2. Dual-Screen Control & Player TV Broadcast System
 
 - **Private Stage-and-Push Workflow:**
-  - Load, inspect, edit Fog of War, place secret notes, or align grids privately on the **DM Studio** screen (`Staged on DM Only`) while players continue viewing the current active map on the TV.
+  - Load, inspect, edit Fog of War, place secret notes, or align grids privately on the **DM Screen** (`Staged on DM Only`) while players continue viewing the current active map on the TV.
   - Broadcast the staged map to the table whenever you are ready via **Push to TV** (`Ctrl+Enter` or double-clicking a scene card), or enable the **Auto-Push** checkbox for instant 1-click scene switching.
   - Truthful broadcast status indicators across the top HUD and scene cards clearly distinguish **`● LIVE ON TV`**, **`◌ QUEUED (TV OFF)`**, and **`● STAGED ON DM ONLY`**.
 - **True 1-Click Player TV Power Toggle (`F12`):**
@@ -27,7 +27,7 @@
   - Pushing scenes or staging handouts while the TV is **OFF** updates the background queue quietly without unexpectedly popping open the TV window.
   - Launches on secondary TVs with `ShowActivated = false` so the DM never loses keyboard focus mid-encounter.
 - **Smart Single-Monitor Prep Mode & HDMI Hotplug Detection:**
-  - Automatically detects if the selected display is the same monitor hosting the DM Studio window (e.g., prepping on a laptop away from the game table) and opens a **resizable 16:9 Floating Preview Window** (`● TV Preview`) instead of trapping your screen behind a borderless overlay (with a manual *Force Fullscreen* menu override if ever needed).
+  - Automatically detects if the selected display is the same monitor hosting the Dice Chaos Display window (e.g., prepping on a laptop away from the game table) and opens a **resizable 16:9 Floating Preview Window** (`● TV Preview`) instead of trapping your screen behind a borderless overlay (with a manual *Force Fullscreen* menu override if ever needed).
   - Listens to live Windows display changes (`DisplaySettingsChanged`) so plugging in or unplugging an HDMI TV mid-session automatically refreshes connected monitors and adapts window placement.
 - **Spoiler-Safe Blackout & Custom Campaign Standby Screen (`B`):**
   - Instant **`B`** hotkey toggles a **100% pure pitch-black** blackout screen (or an optional custom **Campaign Splash Image + Banner Title**) to hide map transitions or pause between encounters.
@@ -46,7 +46,7 @@
   - **Live On-TV 1-Inch Physical Ruler:** Project an interactive calibration square/circle directly onto the TV glass, place a real 1-inch miniature base on the screen, drag the slider until they match 1:1, and lock the scale permanently to your TV profile.
 - **Three TV Camera Synchronization Modes:**
   - **Lock TV to 1-Inch Physical Mini Scale:** Locks TV zoom to exact 1-inch miniature scale while letting you pan which section of a large dungeon is currently shown on the TV.
-  - **Mirror DM Pan & Zoom:** Smoothly mirrors the DM Studio camera center and aspect-adjusted zoom on the TV.
+  - **Mirror DM Pan & Zoom:** Smoothly mirrors the DM Screen camera center and aspect-adjusted zoom on the TV.
   - **Independent TV Camera:** Decouples DM zoom/pan completely from the TV camera.
 - **Effortless TV Framing from Any Tool:**
   - Grab and drag the **`✥ TV VIEW`** pill badge on the DM canvas from *any* active tool (even while painting Fog of War), use **`Ctrl + Middle-Drag`**, or press **`C`** to snap the TV camera to your mouse cursor.
@@ -66,7 +66,7 @@
   - Directly imports Universal VTT files exported from **[Dice Chaos Maps](https://github.com/dicechaos/DiceChaosMaps)**, **Dungeondraft**, **Dungeon Alchemist**, **Arkenforge**, and other mapmakers.
   - Automatically extracts embedded high-res map imagery, sets exact `PixelsPerCell` grid dimensions without manual calibration, and renders optional **DM-Only Cyan Wall & Amber Door/Portal Guides** to assist with accurate Fog of War reveals.
 - **Broad Static Image & Drag-and-Drop Support:**
-  - Supports **`PNG`**, **`JPG` / `JPEG`**, **`WEBP`**, and **`BMP`** maps—drop single or multiple maps (or a `.dicechaos` campaign file) straight from Windows Explorer onto the studio window.
+  - Supports **`PNG`**, **`JPG` / `JPEG`**, **`WEBP`**, and **`BMP`** maps—drop single or multiple maps (or a `.dicechaos` campaign file) straight from Windows Explorer onto the window.
 - **Smart Multi-Scene Memory Hygiene:**
   - Keeps your active **Staged DM Scene** and **Live TV Scene** hydrated in memory for instant response while automatically dehydrating inactive background scenes down to lightweight thumbnails until selected.
 
@@ -109,11 +109,11 @@
   - **`Alt + Left-Click`** anywhere on the map triggers an animated, expanding neon sonar beacon on both the DM screen and Player TV—point out doors, traps, or targets without reaching across players' miniatures.
 - **Freehand Tactical Pencil (`7`) & Secret DM-Only Note Pins (`N`):**
   - Sketch live hazards, rubble, or spell walls in multiple colors/thicknesses on the shared map.
-  - Drop **Secret DM Pins** (`🔒 NEVER ON TV`) with custom map codes (`1`, `A2`, `Trap`), titles, color tags, and multi-line encounter/DC notes visible exclusively on the DM Studio canvas.
+  - Drop **Secret DM Pins** (`🔒 NEVER ON TV`) with custom map codes (`1`, `A2`, `Trap`), titles, color tags, and multi-line encounter/DC notes visible exclusively on the DM Screen canvas.
 
 ---
 
-## 7. Handout Presenter, Campaign Files & Studio UX
+## 7. Handout Presenter, Campaign Files & Tabletop UX
 
 - **Pre-Staged Handout Gallery & Ad-Hoc Flash Presenter:**
   - Pre-load NPC portraits, monster illustrations, handwritten letters, and puzzle handouts directly into your campaign's **Handouts** tab with visual thumbnails.
@@ -123,8 +123,8 @@
   - Includes `Ctrl+S` Save, `Ctrl+Shift+S` Save As, unsaved-changes exit protection, and a dynamically populated **Recent Campaigns** menu.
 - **Unified Multi-Domain Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):**
   - Per-scene undo/redo stack seamlessly tracks and reverses Fog strokes, Reveal/Hide All, 1-Click Room toggles, Spell AoE placements & bulk clears, Mini Rings, Pencil drawings, and DM Pins in exact chronological order.
-- **Purpose-Built Dark DM Studio Ergonomics:**
-  - Custom low-glare midnight-slate UI designed for dimly lit game rooms, featuring crisp vector tool iconography, a dynamic **Contextual Tool Options Strip** above the canvas, a **4-Tab Collapsible Inspector** (`Layers`, `Handouts`, `Grid & Media`, `TV & 1"`), a collapsible **Bottom Visual Scene Strip** with right-click scene management (`Duplicate`, `Reorder`, `Reset Fog`, `Push`), right-click canvas object menus, **`Tab` Focus Mode**, **`F11` Fullscreen DM Studio**, and an in-app **`F1` Keyboard & Mouse Cheat-Sheet**.
+- **Purpose-Built Dark Tabletop Ergonomics:**
+  - Custom low-glare midnight-slate UI designed for dimly lit game rooms, featuring crisp vector tool iconography, a dynamic **Contextual Tool Options Strip** above the canvas, a **4-Tab Collapsible Inspector** (`Fog & Layers`, `Handouts`, `Grid & Media`, `TV & 1"`), a collapsible **Bottom Visual Scene Strip** with right-click scene management (`Duplicate`, `Reorder`, `Reset Fog`, `Push`), right-click canvas object menus, **`Tab` Focus Mode**, **`F11` Fullscreen Window**, and an in-app **`F1` Keyboard, Mouse & Touch Controls** guide.
 
 ---
 

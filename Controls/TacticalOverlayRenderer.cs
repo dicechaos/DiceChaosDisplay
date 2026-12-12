@@ -272,7 +272,8 @@ public static class TacticalOverlayRenderer
         Point endMapPt,
         GridSettings grid,
         double zoom,
-        double pixelsPerDip)
+        double pixelsPerDip,
+        DcvttWorldMeta? worldMeta = null)
     {
         double invZoom = 1.0 / Math.Max(0.05, zoom);
         var shadowPen = new Pen(new SolidColorBrush(Color.FromArgb(180, 0, 0, 0)), 5.0 * invZoom)
@@ -295,9 +296,7 @@ public static class TacticalOverlayRenderer
         dc.DrawEllipse(Brushes.Gold, null, startMapPt, 5.0 * invZoom, 5.0 * invZoom);
         dc.DrawEllipse(Brushes.Gold, null, endMapPt, 5.0 * invZoom, 5.0 * invZoom);
 
-        double distFeet = ViewportMath.MeasureDistanceFeet(startMapPt, endMapPt, grid);
-        double squares = distFeet / Math.Max(1.0, grid.FeetPerCell);
-        string text = $"{distFeet:0.#} ft ({squares:0.#} sq)";
+        string text = ViewportMath.FormatRulerLabel(startMapPt, endMapPt, grid, worldMeta);
 
         Point mid = new((startMapPt.X + endMapPt.X) * 0.5, (startMapPt.Y + endMapPt.Y) * 0.5 - 16 * invZoom);
         DrawScreenScaledPill(dc, mid, text, Colors.Gold, invZoom, pixelsPerDip);

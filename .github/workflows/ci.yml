@@ -31,8 +31,15 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${env:GITHUB_REF_NAME}"
+          $cleanVersion = $tag.TrimStart('v')
+          $numericCore = ($cleanVersion -split '-')[0]
+          $parts = $numericCore.Split('.')
+          $maj = if ($parts.Length -ge 1 -and $parts[0] -match '^\d+$') { $parts[0] } else { '1' }
+          $min = if ($parts.Length -ge 2 -and $parts[1] -match '^\d+$') { $parts[1] } else { '0' }
+          $pat = if ($parts.Length -ge 3 -and $parts[2] -match '^\d+$') { $parts[2] } else { '0' }
+          $asmVersion = "$maj.$min.$pat.0"
           $folderName = "DiceChaosDisplay-$tag-win-x64"
-          dotnet publish DiceChaosDisplay.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -p:DebugSymbols=false -o "publish/$folderName"
+          dotnet publish DiceChaosDisplay.csproj -c Release -r win-x64 --self-contained true -p:Version=$cleanVersion -p:AssemblyVersion=$asmVersion -p:FileVersion=$asmVersion -p:InformationalVersion=$cleanVersion -p:DebugType=none -p:DebugSymbols=false -o "publish/$folderName"
           New-Item -ItemType Directory -Force -Path "Releases" | Out-Null
           $zipPath = "Releases/$folderName.zip"
           Compress-Archive -Path "publish/$folderName/*" -DestinationPath $zipPath -Force
@@ -44,6 +51,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: Dice Chaos Display ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
           body_path: RELEASE_NOTES.md
           files: |
             Releases/*.zip

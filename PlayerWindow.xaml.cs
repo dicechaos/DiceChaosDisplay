@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using DiceChaosDisplay.Services;
@@ -17,8 +18,18 @@ public partial class PlayerWindow : Window
         _dmOwnerWindow = dmOwnerWindow;
         DataContext = _viewModel;
 
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         ConfigureInitialChromeBeforeShow();
         SourceInitialized += OnSourceInitialized;
+        Closed += (_, _) => _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.PlayerPreviewWindowTitle) && _viewModel.IsPlayerWindowPreviewMode)
+        {
+            Title = _viewModel.PlayerPreviewWindowTitle;
+        }
     }
 
     private MonitorDescriptor? ResolveTargetMonitor() =>
@@ -39,7 +50,7 @@ public partial class PlayerWindow : Window
         {
             ShowActivated = true;
             ShowInTaskbar = true;
-            Title = "DiceChaos — Player TV Preview (Press F12 or Esc to Close)";
+            Title = _viewModel.PlayerPreviewWindowTitle;
             DisplayCalibrationService.PositionFloatingPreviewWindowOnMonitor(this, target);
         }
         else
@@ -49,7 +60,7 @@ public partial class PlayerWindow : Window
             ShowInTaskbar = false;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
-            Title = "DiceChaos TV Display";
+            Title = "Dice Chaos Display — Player TV";
         }
     }
 
@@ -71,7 +82,7 @@ public partial class PlayerWindow : Window
 
         if (preview)
         {
-            Title = "DiceChaos — Player TV Preview (Press F12 or Esc to Close)";
+            Title = _viewModel.PlayerPreviewWindowTitle;
             if (!ShowInTaskbar)
                 ShowInTaskbar = true;
 
@@ -79,7 +90,7 @@ public partial class PlayerWindow : Window
         }
         else
         {
-            Title = "DiceChaos TV Display";
+            Title = "Dice Chaos Display — Player TV";
             if (ShowInTaskbar)
                 ShowInTaskbar = false;
 

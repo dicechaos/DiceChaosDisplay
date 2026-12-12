@@ -9,6 +9,13 @@ public sealed class AppUserSettings
 {
     public TvDisplayProfile DefaultTvProfile { get; set; } = new();
     public List<string> RecentCampaignFiles { get; set; } = new();
+    public bool TouchModeEnabled { get; set; }
+    public PerformanceMode PerformanceMode { get; set; } = PerformanceMode.Auto;
+    public bool StaticLightsEnabled { get; set; }
+    public bool CheckForUpdatesOnStartup { get; set; } = true;
+    public bool IncludePrereleaseUpdates { get; set; } = true;
+    public string? SkippedUpdateVersion { get; set; }
+    public DateTime? LastUpdateCheckUtc { get; set; }
 }
 
 public static class CampaignStorageService
@@ -29,11 +36,11 @@ public static class CampaignStorageService
     public static async Task SaveCampaignAsync(CampaignProject project, string filePath, CancellationToken ct = default)
     {
         string? campaignDir = Path.GetDirectoryName(Path.GetFullPath(filePath));
-        var clone = CloneWithNormalizedPaths(project, campaignDir, makeRelative: true);
+        var normalized = CreateNormalizedShallowCopy(project, campaignDir, makeRelative: true);
 
         Directory.CreateDirectory(campaignDir ?? ".");
         await using var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None);
-        await JsonSerializer.SerializeAsync(fs, clone, JsonOptions, ct);
+        await JsonSerializer.SerializeAsync(fs, normalized, JsonOptions, ct);
     }
 
     public static async Task<CampaignProject> LoadCampaignAsync(string filePath, CancellationToken ct = default)
@@ -45,7 +52,8 @@ public static class CampaignStorageService
         var project = await JsonSerializer.DeserializeAsync<CampaignProject>(fs, JsonOptions, ct)
             ?? throw new InvalidDataException("Failed to deserialize .dicechaos campaign file.");
 
-        return CloneWithNormalizedPaths(project, campaignDir, makeRelative: false);
+        NormalizeProjectPathsInPlace(project, campaignDir, makeRelative: false);
+        return project;
     }
 
     public static AppUserSettings LoadUserSettings()
@@ -91,30 +99,99 @@ public static class CampaignStorageService
         SaveUserSettings(settings);
     }
 
-    private static CampaignProject CloneWithNormalizedPaths(CampaignProject src, string? baseDir, bool makeRelative)
+    private static CampaignProject CreateNormalizedShallowCopy(CampaignProject src, string? baseDir, bool makeRelative)
     {
-        // Round-trip clone through JSON so we don't mutate live paths unexpectedly
-        string raw = JsonSerializer.Serialize(src, JsonOptions);
-        var copy = JsonSerializer.Deserialize<CampaignProject>(raw, JsonOptions)!;
+        // Lightweight copy avoiding redundant double JSON serialization of large base64 fog masks!
+        var tvCopy = new TvDisplayProfile
+        {
+            PreferredMonitorDeviceName = src.TvProfile.PreferredMonitorDeviceName,
+            DiagonalInches = src.TvProfile.DiagonalInches,
+            ManualPhysicalPpi = src.TvProfile.ManualPhysicalPpi,
+            RotationAngle = src.TvProfile.RotationAngle,
+            SyncMode = src.TvProfile.SyncMode,
+            StandbyImagePath = string.IsNullOrWhiteSpace(baseDir) || string.IsNullOrWhiteSpace(src.TvProfile.StandbyImagePath)
+                ? src.TvProfile.StandbyImagePath
+                : NormalizePath(src.TvProfile.StandbyImagePath, baseDir, makeRelative),
+            StandbyTitle = src.TvProfile.StandbyTitle
+        };
 
-        if (string.IsNullOrWhiteSpace(baseDir)) return copy;
+        var copy = new CampaignProject
+        {
+            SchemaVersion = src.SchemaVersion,
+            Name = src.Name,
+            TvProfile = tvCopy,
+            DmFogOpacity = src.DmFogOpacity,
+            AutoPushSceneOnSelect = src.AutoPushSceneOnSelect,
+            ActiveTvSceneId = src.ActiveTvSceneId,
+            ActiveStagedSceneId = src.ActiveStagedSceneId,
+            Scenes = new List<MapScene>(src.Scenes.Count),
+            Handouts = new List<HandoutItemModel>(src.Handouts.Count)
+        };
 
-        foreach (var scene in copy.Scenes)
+        foreach (var s in src.Scenes)
+        {
+            copy.Scenes.Add(new MapScene
+            {
+                Id = s.Id,
+                Name = s.Name,
+                MediaFilePath = string.IsNullOrWhiteSpace(baseDir) ? s.MediaFilePath : NormalizePath(s.MediaFilePath, baseDir, makeRelative),
+                MediaType = s.MediaType,
+                PixelWidth = s.PixelWidth,
+                PixelHeight = s.PixelHeight,
+                Grid = s.Grid,
+                FogMaskPngBase64 = s.FogMaskPngBase64,
+                IsVideoMuted = s.IsVideoMuted,
+                VideoVolume = s.VideoVolume,
+                TvCenterX = s.TvCenterX,
+                TvCenterY = s.TvCenterY,
+                TvZoom = s.TvZoom,
+                Rooms = s.Rooms,
+                Tokens = s.Tokens,
+                AoeTemplates = s.AoeTemplates,
+                DmPins = s.DmPins,
+                PencilStrokes = s.PencilStrokes,
+                UvttWalls = s.UvttWalls,
+                UvttPortals = s.UvttPortals,
+                ActiveDcvttLevelId = s.ActiveDcvttLevelId,
+                ActiveLightingPresetId = s.ActiveLightingPresetId,
+                UseDaylightPlate = s.UseDaylightPlate,
+                UseDynamicLighting = s.UseDynamicLighting,
+                UseDynamicLosFog = s.UseDynamicLosFog,
+                DcvttFloorStates = s.DcvttFloorStates
+            });
+        }
+
+        foreach (var h in src.Handouts)
+        {
+            copy.Handouts.Add(new HandoutItemModel
+            {
+                Id = h.Id,
+                Title = h.Title,
+                ImageFilePath = string.IsNullOrWhiteSpace(baseDir) ? h.ImageFilePath : NormalizePath(h.ImageFilePath, baseDir, makeRelative)
+            });
+        }
+
+        return copy;
+    }
+
+    private static void NormalizeProjectPathsInPlace(CampaignProject project, string? baseDir, bool makeRelative)
+    {
+        if (string.IsNullOrWhiteSpace(baseDir)) return;
+
+        foreach (var scene in project.Scenes)
         {
             scene.MediaFilePath = NormalizePath(scene.MediaFilePath, baseDir, makeRelative);
         }
 
-        foreach (var handout in copy.Handouts)
+        foreach (var handout in project.Handouts)
         {
             handout.ImageFilePath = NormalizePath(handout.ImageFilePath, baseDir, makeRelative);
         }
 
-        if (!string.IsNullOrWhiteSpace(copy.TvProfile.StandbyImagePath))
+        if (!string.IsNullOrWhiteSpace(project.TvProfile.StandbyImagePath))
         {
-            copy.TvProfile.StandbyImagePath = NormalizePath(copy.TvProfile.StandbyImagePath, baseDir, makeRelative);
+            project.TvProfile.StandbyImagePath = NormalizePath(project.TvProfile.StandbyImagePath, baseDir, makeRelative);
         }
-
-        return copy;
     }
 
     private static string NormalizePath(string path, string baseDir, bool makeRelative)

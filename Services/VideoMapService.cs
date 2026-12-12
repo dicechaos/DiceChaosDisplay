@@ -20,7 +20,7 @@ public sealed class VideoMapInstance : IDisposable
     private static readonly Lazy<LibVLC> SharedLibVlc = new(() =>
     {
         Core.Initialize();
-        return new LibVLC("--no-osd", "--no-video-title-show", "--quiet");
+        return new LibVLC("--no-osd", "--no-video-title-show", "--quiet", "--avcodec-hw=any");
     });
 
     private readonly Dispatcher _dispatcher;
@@ -39,6 +39,10 @@ public sealed class VideoMapInstance : IDisposable
     private uint _videoWidth;
     private uint _videoHeight;
     private int _frameUpdateQueued;
+    private int _maxVideoFps = 24;
+    private int _maxDecodeDimension = 1920;
+    private long _lastVlcFrameCopyTicks;
+    private bool _isSuspended;
 
     // Keep delegates rooted so GC never collects unmanaged callbacks
     private MediaPlayerVlc.LibVLCVideoFormatCb? _formatCb;
@@ -135,6 +139,33 @@ public sealed class VideoMapInstance : IDisposable
     }
 
     public bool IsPlaying => _isPlaying;
+
+    public void ConfigurePerformance(int maxVideoFps, int maxDecodeDimension)
+    {
+        _maxVideoFps = Math.Clamp(maxVideoFps, 5, 60);
+        _maxDecodeDimension = Math.Clamp(maxDecodeDimension, 640, 4096);
+    }
+
+    public void SetSuspended(bool suspended)
+    {
+        if (_isSuspended == suspended) return;
+        _isSuspended = suspended;
+
+        bool shouldRun = _isPlaying && !_isSuspended;
+        _dispatcher.InvokeAsync(() =>
+        {
+            if (_wpfPlayer is not null)
+            {
+                if (shouldRun) _wpfPlayer.Play();
+                else _wpfPlayer.Pause();
+            }
+        });
+
+        if (_vlcPlayer is not null)
+        {
+            _vlcPlayer.SetPause(!shouldRun);
+        }
+    }
 
     private void StartWpfMediaPlayerWithFallback(TaskCompletionSource tcs)
     {
@@ -239,8 +270,23 @@ public sealed class VideoMapInstance : IDisposable
                     for (int i = 0; i < 4; i++)
                         Marshal.WriteByte(chroma, i, rv32[i]);
 
-                    _videoWidth = Math.Max(16u, width);
-                    _videoHeight = Math.Max(16u, height);
+                    uint natW = Math.Max(16u, width);
+                    uint natH = Math.Max(16u, height);
+                    uint decW = natW;
+                    uint decH = natH;
+
+                    int cap = _maxDecodeDimension;
+                    if (cap > 0 && (natW > (uint)cap || natH > (uint)cap))
+                    {
+                        double scale = Math.Min((double)cap / natW, (double)cap / natH);
+                        decW = Math.Max(16u, (uint)Math.Round(natW * scale) & ~1u);
+                        decH = Math.Max(16u, (uint)Math.Round(natH * scale) & ~1u);
+                    }
+
+                    width = decW;
+                    height = decH;
+                    _videoWidth = decW;
+                    _videoHeight = decH;
                     pitches = _videoWidth * 4;
                     lines = _videoHeight;
                     _stagingStride = (int)pitches;
@@ -250,9 +296,9 @@ public sealed class VideoMapInstance : IDisposable
 
                     _dispatcher.Invoke(() =>
                     {
-                        PixelWidth = (int)_videoWidth;
-                        PixelHeight = (int)_videoHeight;
-                        _vlcBitmap = new WriteableBitmap(PixelWidth, PixelHeight, 96, 96, PixelFormats.Bgr32, null);
+                        PixelWidth = (int)natW;
+                        PixelHeight = (int)natH;
+                        _vlcBitmap = new WriteableBitmap((int)decW, (int)decH, 96, 96, PixelFormats.Bgr32, null);
                     });
 
                     if (!readySignaled)
@@ -275,9 +321,16 @@ public sealed class VideoMapInstance : IDisposable
 
                 _displayCb = (IntPtr opaque, IntPtr picture) =>
                 {
-                    if (_disposed || _stagingBuffer == IntPtr.Zero) return;
+                    if (_disposed || _isSuspended || _stagingBuffer == IntPtr.Zero) return;
+
+                    long nowTicks = Environment.TickCount64;
+                    long minMs = Math.Max(16, 1000 / Math.Max(5, _maxVideoFps));
+                    long last = Volatile.Read(ref _lastVlcFrameCopyTicks);
+                    if (nowTicks - last < minMs) return;
+
                     if (Interlocked.Exchange(ref _frameUpdateQueued, 1) == 0)
                     {
+                        Volatile.Write(ref _lastVlcFrameCopyTicks, nowTicks);
                         _dispatcher.BeginInvoke(DispatcherPriority.Render, CopyVlcFrameToBitmap);
                     }
                 };

@@ -18,29 +18,32 @@
 
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="44"/>
-            <RowDefinition Height="42"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="26"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- ==================== ROW 0: STUDIO MENU & LIVE TV BROADCAST BAR ==================== -->
-        <Border Grid.Row="0" Background="{StaticResource BgHeaderBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="10,0">
+        <Border Grid.Row="0" MinHeight="{DynamicResource UiRow0Height}" Background="{StaticResource BgHeaderBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="8,2">
             <DockPanel LastChildFill="False">
-                <!-- Left: Brand + Native Dark Menu + Campaign Quick Controls -->
+                <!-- Left: Clickable Brand Pill + Native Dark Menu + Campaign Quick Controls -->
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="#131D30" BorderBrush="#284369" BorderThickness="1" CornerRadius="6" Padding="6,3" Margin="0,0,8,0" VerticalAlignment="Center">
+                    <Button x:Name="BrandWebsiteButton" Padding="6,3" Margin="0,0,6,0" VerticalAlignment="Center"
+                            Background="#131D30" BorderBrush="#284369" BorderThickness="1" Cursor="Hand"
+                            Click="BrandLogo_Click"
+                            ToolTip="Dice Chaos Display — Click to visit dicechaos.com">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Image Source="pack://application:,,,/DiceChaosDisplay;component/Assets/AppIcon-256.png"
-                                   Width="24" Height="24"
+                                   Width="22" Height="22"
                                    RenderOptions.BitmapScalingMode="HighQuality"
-                                   Margin="0,0,7,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="DICECHAOS" FontWeight="Black" FontSize="12.5" Foreground="#329CCF" VerticalAlignment="Center"/>
+                                   Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="BrandBadgeText" Text="DICE CHAOS DISPLAY" FontWeight="Black" FontSize="12" Foreground="#329CCF" VerticalAlignment="Center"/>
                         </StackPanel>
-                    </Border>
+                    </Button>
 
                     <!-- Structured Studio Menu Bar -->
-                    <Menu VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Menu x:Name="MainMenuBar" VerticalAlignment="Center" Margin="0,0,6,0">
                         <MenuItem Header="_File">
                             <MenuItem Header="New Campaign" InputGestureText="Ctrl+N" Click="NewCampaign_Click"/>
                             <MenuItem Header="Open Campaign..." InputGestureText="Ctrl+O" Click="OpenCampaign_Click"/>
@@ -51,55 +54,81 @@
                             <MenuItem Header="Save Campaign" InputGestureText="Ctrl+S" Click="SaveCampaign_Click"/>
                             <MenuItem Header="Save Campaign As..." InputGestureText="Ctrl+Shift+S" Click="SaveCampaignAs_Click"/>
                             <Separator/>
-                            <MenuItem Header="Add Map / UVTT / Video..." InputGestureText="Ctrl+I" Click="AddScene_Click"/>
+                            <MenuItem Header="Import Map / .dcvtt / Video..." InputGestureText="Ctrl+I" Click="AddScene_Click"/>
                             <MenuItem Header="Add Handout Artwork..." Click="AddHandouts_Click"/>
                             <Separator/>
-                            <MenuItem Header="Exit DiceChaos" InputGestureText="Alt+F4" Click="ExitMenu_Click"/>
+                            <MenuItem Header="Exit Dice Chaos Display" InputGestureText="Alt+F4" Click="ExitMenu_Click"/>
                         </MenuItem>
 
                         <MenuItem Header="_Edit">
                             <MenuItem Header="Undo" InputGestureText="Ctrl+Z" IsEnabled="{Binding CanUndo}" Click="Undo_Click"/>
                             <MenuItem Header="Redo" InputGestureText="Ctrl+Y" IsEnabled="{Binding CanRedo}" Click="Redo_Click"/>
                             <Separator/>
-                            <MenuItem Header="Reveal All Fog" Click="RevealAll_Click"/>
-                            <MenuItem Header="Reset / Hide All Fog" Click="HideAll_Click"/>
+                            <MenuItem Header="Reveal All Fog (Active Floor)" Click="RevealAll_Click"/>
+                            <MenuItem Header="Reveal Outside (Keep Closed Rooms Fogged)" IsEnabled="{Binding StagedScene.HasVttWalls, FallbackValue=False}" Click="RevealExteriorFog_Click"/>
+                            <MenuItem Header="Reset / Hide All Fog (Active Floor)" Click="HideAll_Click"/>
+                            <MenuItem Header="Open All Doors (Active Floor)" IsEnabled="{Binding StagedScene.ActiveFloorHasPortals, FallbackValue=False}" Click="OpenAllFloorDoors_Click"/>
+                            <MenuItem Header="Close All Doors (Active Floor)" IsEnabled="{Binding StagedScene.ActiveFloorHasPortals, FallbackValue=False}" Click="CloseAllFloorDoors_Click"/>
                             <Separator/>
-                            <MenuItem Header="Clear All Spell AoE Templates" Click="ClearAllAoes_Click"/>
-                            <MenuItem Header="Clear All Mini Rings &amp; Tokens" Click="ClearAllTokens_Click"/>
-                            <MenuItem Header="Clear Pencil Sketches" Click="ClearPencil_Click"/>
-                            <MenuItem Header="Clear All 1-Click Fog Rooms" Click="ClearAllRooms_Click"/>
-                            <MenuItem Header="Clear All Secret DM Pins" Click="ClearAllDmPins_Click"/>
+                            <MenuItem x:Name="ClearLayerMenu" Header="Clear Layer">
+                                <MenuItem Header="Clear All Spell AoE Templates" Click="ClearAllAoes_Click"/>
+                                <MenuItem Header="Clear All Mini Rings &amp; Tokens" Click="ClearAllTokens_Click"/>
+                                <MenuItem Header="Clear Pencil Sketches" Click="ClearPencil_Click"/>
+                                <MenuItem Header="Clear All 1-Click Fog Rooms" Click="ClearAllRooms_Click"/>
+                                <MenuItem Header="Clear All Secret DM Pins" Click="ClearAllDmPins_Click"/>
+                            </MenuItem>
                         </MenuItem>
 
                         <MenuItem Header="_View">
+                            <MenuItem Header="Touch-Friendly UI Mode" IsCheckable="True" IsChecked="{Binding IsTouchMode}"/>
+                            <MenuItem x:Name="PerformanceModeMenu" Header="Performance Mode">
+                                <MenuItem Header="Auto (Hardware-Aware)" IsCheckable="True"
+                                          IsChecked="{Binding PerformanceMode, Converter={StaticResource EnumMatchBool}, ConverterParameter=Auto}"
+                                          Tag="Auto" Click="SetPerformanceMode_Click"/>
+                                <MenuItem Header="Balanced (Full 4K/8K Detail)" IsCheckable="True"
+                                          IsChecked="{Binding PerformanceMode, Converter={StaticResource EnumMatchBool}, ConverterParameter=Balanced}"
+                                          Tag="Balanced" Click="SetPerformanceMode_Click"/>
+                                <MenuItem Header="Low-Power / Eco (Older Laptops &amp; Battery)" IsCheckable="True"
+                                          IsChecked="{Binding PerformanceMode, Converter={StaticResource EnumMatchBool}, ConverterParameter=LowPowerEco}"
+                                          Tag="LowPowerEco" Click="SetPerformanceMode_Click"/>
+                                <Separator/>
+                                <MenuItem Header="Static Lights (Disable Flicker · 0% Idle CPU)"
+                                          IsCheckable="True" IsChecked="{Binding StaticLightsEnabled}"/>
+                            </MenuItem>
                             <MenuItem Header="Focus Mode (Hide/Show Sidebars)" InputGestureText="Tab" Click="ToggleFocusMode_Click"/>
                             <MenuItem Header="Show Right Inspector Dock" IsCheckable="True" IsChecked="{Binding IsRightInspectorExpanded}"/>
                             <MenuItem Header="Show Bottom Scene Strip" IsCheckable="True" IsChecked="{Binding IsSceneStripExpanded}"/>
-                            <MenuItem Header="Fullscreen DM Studio" InputGestureText="F11" Click="ToggleDmFullscreen_Click"/>
+                            <MenuItem Header="Show Floor Switcher Rail (FLR)" IsCheckable="True" IsChecked="{Binding IsFlrRailCollapsed, Converter={StaticResource InverseBool}}"/>
+                            <MenuItem Header="Fullscreen Window" InputGestureText="F11" Click="ToggleDmFullscreen_Click"/>
                             <Separator/>
                             <MenuItem Header="Fit Map to DM View" InputGestureText="F" Click="FitMap_Click"/>
                             <MenuItem Header="Zoom 100% (1:1)" InputGestureText="Ctrl+0" Click="Zoom100_Click"/>
                             <Separator/>
-                            <MenuItem Header="Show Fog Preview on DM" IsCheckable="True" IsChecked="{Binding ShowFogOnDm}"/>
-                            <MenuItem Header="Show 1-Click Room Badges" IsCheckable="True" IsChecked="{Binding ShowDmRoomBadges}"/>
-                            <MenuItem Header="Show .uvtt Wall &amp; Door Guides" IsCheckable="True" IsChecked="{Binding ShowUvttWallGuides}"/>
-                            <MenuItem Header="Show Mini Rings &amp; Tokens" IsCheckable="True" IsChecked="{Binding ShowTokensLayer}"/>
-                            <MenuItem Header="Show Spell AoE Templates" IsCheckable="True" IsChecked="{Binding ShowAoeLayer}"/>
-                            <MenuItem Header="Always Show Spell AoE Labels" IsCheckable="True" IsChecked="{Binding ShowAoeLabelsAlways}"/>
-                            <MenuItem Header="Show Pencil Sketches" IsCheckable="True" IsChecked="{Binding ShowPencilLayer}"/>
-                            <MenuItem Header="Show Secret DM Pins" IsCheckable="True" IsChecked="{Binding ShowDmPinsLayer}"/>
-                            <MenuItem Header="Show Green TV Frame Guide" IsCheckable="True" IsChecked="{Binding ShowTvFrameGuide}"/>
+                            <MenuItem x:Name="MapOverlaysMenu" Header="Map Overlays">
+                                <MenuItem Header="Show Fog Preview on DM" IsCheckable="True" IsChecked="{Binding ShowFogOnDm}"/>
+                                <MenuItem Header="Show 1-Click Room Badges" IsCheckable="True" IsChecked="{Binding ShowDmRoomBadges}"/>
+                                <MenuItem Header="Show VTT Walls, Doors &amp; Lights (DM)" IsCheckable="True" IsChecked="{Binding ShowUvttWallGuides}"/>
+                                <MenuItem Header="Show Mini Rings &amp; Tokens" IsCheckable="True" IsChecked="{Binding ShowTokensLayer}"/>
+                                <MenuItem Header="Show Spell AoE Templates" IsCheckable="True" IsChecked="{Binding ShowAoeLayer}"/>
+                                <MenuItem Header="Always Show Spell AoE Labels" IsCheckable="True" IsChecked="{Binding ShowAoeLabelsAlways}"/>
+                                <MenuItem Header="Show Pencil Sketches" IsCheckable="True" IsChecked="{Binding ShowPencilLayer}"/>
+                                <MenuItem Header="Show Secret DM Pins" IsCheckable="True" IsChecked="{Binding ShowDmPinsLayer}"/>
+                                <MenuItem Header="Show Green TV Frame Guide" IsCheckable="True" IsChecked="{Binding ShowTvFrameGuide}"/>
+                            </MenuItem>
                         </MenuItem>
 
                         <MenuItem Header="_Scenes">
                             <MenuItem Header="Push Staged Scene to TV" InputGestureText="Ctrl+Enter" Click="PushToTv_Click"/>
                             <MenuItem Header="Auto-Push When Clicking Scene" IsCheckable="True" IsChecked="{Binding AutoPushSceneOnSelect}"/>
                             <Separator/>
-                            <MenuItem Header="Add Map / UVTT / Video..." InputGestureText="Ctrl+I" Click="AddScene_Click"/>
+                            <MenuItem Header="Go Up a Floor" InputGestureText="PageUp" IsEnabled="{Binding StagedScene.IsMultiFloor, FallbackValue=False}" Click="StepFloorUp_Click"/>
+                            <MenuItem Header="Go Down a Floor" InputGestureText="PageDown" IsEnabled="{Binding StagedScene.IsMultiFloor, FallbackValue=False}" Click="StepFloorDown_Click"/>
+                            <Separator/>
+                            <MenuItem Header="Import Map / .dcvtt / Video..." InputGestureText="Ctrl+I" Click="AddScene_Click"/>
                             <MenuItem Header="Duplicate Staged Scene" IsEnabled="{Binding HasStagedScene}" Click="DuplicateStagedScene_Click"/>
                         </MenuItem>
 
-                        <MenuItem Header="_TV Display">
+                        <MenuItem Header="_TV">
                             <MenuItem InputGestureText="F12" Click="TogglePlayerWindow_Click">
                                 <MenuItem.Style>
                                     <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
@@ -128,15 +157,21 @@
                         </MenuItem>
 
                         <MenuItem Header="_Help">
-                            <MenuItem Header="Keyboard &amp; Mouse Shortcuts" InputGestureText="F1" Click="OpenShortcuts_Click"/>
+                            <MenuItem Header="Keyboard, Mouse &amp; Touch Controls" InputGestureText="F1" Click="OpenShortcuts_Click"/>
+                            <Separator/>
+                            <MenuItem Header="Check for Updates..." Click="CheckForUpdates_Click"/>
+                            <MenuItem Header="Check for Updates on Startup" IsCheckable="True" IsChecked="{Binding CheckForUpdatesOnStartup}"/>
+                            <MenuItem Header="Include Beta / Pre-Release Updates" IsCheckable="True" IsChecked="{Binding IncludePrereleaseUpdates}"/>
+                            <Separator/>
+                            <MenuItem Header="Open GitHub Releases Page" Click="OpenGitHubReleases_Click"/>
                         </MenuItem>
                     </Menu>
 
-                    <Border Width="1" Height="20" Background="{StaticResource BorderSubtleBrush}" Margin="0,0,8,0"/>
+                    <Border Width="1" Height="20" Background="{StaticResource BorderSubtleBrush}" Margin="0,0,6,0"/>
 
-                    <TextBox Text="{Binding CampaignName, UpdateSourceTrigger=PropertyChanged}" Width="145" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="Campaign Title"/>
+                    <TextBox Text="{Binding CampaignName, UpdateSourceTrigger=PropertyChanged}" Width="106" VerticalAlignment="Center" Margin="0,0,5,0" ToolTip="Campaign Title"/>
 
-                    <Button Padding="9,4" Margin="0,0,6,0" Background="#22314E" BorderBrush="#3B568C" Click="AddScene_Click" ToolTip="Add 4K/8K Map, .dd2vtt/.uvtt, or MP4/WEBM Video (Ctrl+I)">
+                    <Button Padding="8,4" Margin="0,0,5,0" Background="#22314E" BorderBrush="#3B568C" Click="AddScene_Click" ToolTip="Import .dcvtt Multi-Floor Bundle, 4K/8K Map, .dd2vtt/.uvtt, or Video (Ctrl+I)">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource IconPlus}" Fill="#00D2FF" Stretch="Uniform" Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center"/>
                             <TextBlock Text="Add Map" FontSize="11.5" FontWeight="SemiBold"/>
@@ -156,10 +191,10 @@
                     <ComboBox ItemsSource="{Binding AvailableMonitors}"
                               SelectedItem="{Binding SelectedTvMonitor}"
                               DisplayMemberPath="DisplayLabel"
-                              Width="185" VerticalAlignment="Center" Margin="0,0,4,0"
+                              Width="134" VerticalAlignment="Center" Margin="0,0,4,0"
                               SelectionChanged="TvMonitor_SelectionChanged"
-                              ToolTip="Target TV / Secondary Monitor"/>
-                    <Button Content="↻" Padding="7,4" Margin="0,0,7,0" Click="RefreshMonitors_Click" ToolTip="Refresh Connected Displays"/>
+                              ToolTip="{Binding SelectedTvMonitor.DisplayLabel, FallbackValue=Target TV / Secondary Monitor}"/>
+                    <Button Content="↻" Padding="7,4" Margin="0,0,5,0" Click="RefreshMonitors_Click" ToolTip="Refresh Connected Displays"/>
 
                     <Button Padding="10,4" Margin="0,0,6,0" Click="TogglePlayerWindow_Click"
                             ToolTip="{Binding TvPowerToolTip}">
@@ -226,28 +261,26 @@
                         </Button.Style>
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource IconBroadcast}" Fill="#2ED573" Stretch="Uniform" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="Push to TV" FontSize="11.5"/>
+                            <TextBlock Text="Push TV" FontSize="11.5"/>
                         </StackPanel>
                     </Button>
 
-                    <CheckBox Content="Auto" IsChecked="{Binding AutoPushSceneOnSelect}" VerticalAlignment="Center" Margin="0,0,8,0"
-                              ToolTip="Automatically push scene to TV when clicked in Scene Strip"/>
-
-                    <ToggleButton IsChecked="{Binding IsTvBlackedOut}" Padding="9,4" Margin="0,0,6,0" Cursor="Hand"
+                    <ToggleButton IsChecked="{Binding IsTvBlackedOut}" Padding="8,4" Margin="0,0,5,0" Cursor="Hand"
                                   ToolTip="Toggle TV Blackout / Standby Splash Screen (Hotkey: B)">
                         <ToggleButton.Style>
                             <Style TargetType="ToggleButton">
                                 <Setter Property="Background" Value="{StaticResource BgCardBrush}"/>
                                 <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
                                 <Setter Property="BorderBrush" Value="{StaticResource BorderSubtleBrush}"/>
+                                <Setter Property="MinHeight" Value="{DynamicResource UiControlMinHeight}"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ToggleButton">
                                             <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
-                                                <StackPanel Orientation="Horizontal">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <Path Data="{StaticResource IconMoon}" Fill="#FFD166" Stretch="Uniform" Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                                                    <TextBlock Text="Blackout" FontSize="11.5"/>
+                                                    <TextBlock Text="Blackout" FontSize="11.5" VerticalAlignment="Center"/>
                                                 </StackPanel>
                                             </Border>
                                             <ControlTemplate.Triggers>
@@ -266,10 +299,76 @@
                         </ToggleButton.Style>
                     </ToggleButton>
 
-                    <Button Content="✕ Hide Handout" Padding="8,4" Margin="0,0,6,0"
+                    <Button Content="✕ Hide Handout" Padding="8,4" Margin="0,0,5,0"
                             Background="#6B2230" BorderBrush="#FF4757"
                             Visibility="{Binding IsHandoutVisible, Converter={StaticResource BoolToVis}}"
                             Click="DismissHandout_Click"/>
+
+                    <ToggleButton IsChecked="{Binding IsEcoModeActive}" Padding="8,4" Margin="0,0,5,0" Cursor="Hand"
+                                  ToolTip="Toggle Low-Power / Eco Mode (reduces RAM/VRAM &amp; gentle light flicker while keeping native 4K on 4K TVs)">
+                        <ToggleButton.Style>
+                            <Style TargetType="ToggleButton">
+                                <Setter Property="Background" Value="{StaticResource BgCardBrush}"/>
+                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                <Setter Property="BorderBrush" Value="{StaticResource BorderSubtleBrush}"/>
+                                <Setter Property="MinHeight" Value="{DynamicResource UiControlMinHeight}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                                <TextBlock Text="⚡ Eco" FontSize="11" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgHoverBrush}"/>
+                                                    <Setter Property="Foreground" Value="White"/>
+                                                </Trigger>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="#143B2E"/>
+                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="#2ED573"/>
+                                                    <Setter Property="Foreground" Value="#6EE7B7"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ToggleButton.Style>
+                    </ToggleButton>
+
+                    <ToggleButton IsChecked="{Binding IsTouchMode}" Padding="8,4" Margin="0,0,5,0" Cursor="Hand"
+                                  ToolTip="Toggle Touch-Friendly UI Mode (enlarges buttons, menus, sliders &amp; tap targets; 2-finger pinch/pan always works)">
+                        <ToggleButton.Style>
+                            <Style TargetType="ToggleButton">
+                                <Setter Property="Background" Value="{StaticResource BgCardBrush}"/>
+                                <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+                                <Setter Property="BorderBrush" Value="{StaticResource BorderSubtleBrush}"/>
+                                <Setter Property="MinHeight" Value="{DynamicResource UiControlMinHeight}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                                <TextBlock Text="👆 Touch" FontSize="11" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgHoverBrush}"/>
+                                                    <Setter Property="Foreground" Value="White"/>
+                                                </Trigger>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="#14374F"/>
+                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="#00D2FF"/>
+                                                    <Setter Property="Foreground" Value="#7DD3FC"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ToggleButton.Style>
+                    </ToggleButton>
 
                     <Button Content="◫" Padding="7,4" Click="ToggleRightInspector_Click"
                             ToolTip="Show / Hide Right Inspector Dock (Focus Mode: Tab)"/>
@@ -278,63 +377,125 @@
         </Border>
 
         <!-- ==================== ROW 1: DYNAMIC CONTEXTUAL TOOL OPTIONS STRIP ==================== -->
-        <Border Grid.Row="1" Background="{StaticResource BgSubBarBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="12,0">
-            <Grid VerticalAlignment="Center">
+        <Border Grid.Row="1" MinHeight="{DynamicResource UiRow1Height}" Background="{StaticResource BgSubBarBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="10,2">
+            <Border.Resources>
+                <Style x:Key="PinnedToggleChip" TargetType="ToggleButton">
+                    <Setter Property="Background" Value="#1B2133"/>
+                    <Setter Property="Foreground" Value="#CBD5E1"/>
+                    <Setter Property="BorderBrush" Value="#33415C"/>
+                    <Setter Property="BorderThickness" Value="1"/>
+                    <Setter Property="MinHeight" Value="{DynamicResource UiControlMinHeight}"/>
+                    <Setter Property="Padding" Value="8,3"/>
+                    <Setter Property="Margin" Value="0,0,4,0"/>
+                    <Setter Property="FontSize" Value="11"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                    <Setter Property="Cursor" Value="Hand"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ToggleButton">
+                                <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Bd" Property="Background" Value="#262F47"/>
+                                    </Trigger>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter TargetName="Bd" Property="Background" Value="#362712"/>
+                                        <Setter TargetName="Bd" Property="BorderBrush" Value="#F59E0B"/>
+                                        <Setter Property="Foreground" Value="#FCD34D"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Border.Resources>
+            <DockPanel VerticalAlignment="Center">
+
+                <!-- ALWAYS-PINNED FOG & LIGHTING QUICK STRIP (Visible under every tool & Focus Mode!) -->
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0"
+                            Visibility="{Binding HasStagedScene, Converter={StaticResource BoolToVis}}">
+                    <Border Width="1" Height="20" Background="{StaticResource BorderSubtleBrush}" Margin="0,0,8,0"/>
+                    <Button Content="☀ Reveal" Padding="8,3" FontSize="11" Margin="0,0,4,0"
+                            Background="#183B2E" BorderBrush="#2ED573" Foreground="#FFFFFF"
+                            Click="RevealAll_Click" ToolTip="Reveal entire active floor on Player TV (Ctrl+Z to undo)"/>
+                    <Button Content="🌤 Outside" Padding="8,3" FontSize="11" Margin="0,0,4,0"
+                            Background="#16384B" BorderBrush="#00D2FF" Foreground="#FFFFFF"
+                            Visibility="{Binding StagedScene.HasVttWalls, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
+                            Click="RevealExteriorFog_Click"
+                            ToolTip="Reveal outside areas while keeping closed rooms hidden in Fog of War (Ctrl+Z to undo)"/>
+                    <Button Content="🌑 Hide" Padding="8,3" FontSize="11" Margin="0,0,4,0"
+                            Click="HideAll_Click" ToolTip="Cover entire active floor with Fog of War"/>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                Visibility="{Binding StagedScene.IsDcvttScene, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                        <ToggleButton Style="{StaticResource PinnedToggleChip}" Content="☀ Light"
+                                      IsChecked="{Binding StagedScene.IsDynamicLightingEnabled}"
+                                      ToolTip="Toggle real-time per-floor 2D raycast lighting &amp; door shadows"/>
+                        <ToggleButton Style="{StaticResource PinnedToggleChip}" Content="👁 LoS" Margin="0"
+                                      IsChecked="{Binding StagedScene.UseDynamicLosFog}"
+                                      ToolTip="Dynamic Line-of-Sight Fog: auto-reveal lit rooms &amp; tokens through open doors"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                              PanningMode="HorizontalOnly" VerticalAlignment="Center">
+                <Grid VerticalAlignment="Center">
 
                 <!-- 1. SELECT & PAN OPTIONS -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                             Visibility="{Binding ActiveTool, Converter={StaticResource EnumMatchVis}, ConverterParameter=PanSelect}">
-                    <TextBlock Text="SELECT &amp; MOVE" FontSize="11" FontWeight="Bold" Foreground="#00D2FF" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                    <TextBlock Text="Drag Rings, Spell AoEs, Secret Pins, or the green TV Frame  •  Right-click any element for quick options"
-                               FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                    <Button Content="🎯 Center TV on View (C)" Padding="8,3" FontSize="11" Margin="0,0,6,0" Click="CenterTv_Click"/>
-                    <Button Content="⛶ Fit Map (F)" Padding="8,3" FontSize="11" Margin="0,0,10,0" Click="FitMap_Click"/>
-                    <Button Content="🗑 Delete Selected (Del)" Padding="8,3" FontSize="11" Background="#5A1E28" BorderBrush="#FF4757"
+                    <TextBlock Text="SELECT &amp; PAN" FontSize="11" FontWeight="Bold" Foreground="#00D2FF" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="Drag map, tokens, pins, or TV Frame  •  Tap doors to toggle  •  Long-press or Right-click for menu"
+                               FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <Button Content="🎯 Center TV" Padding="8,3" FontSize="11" Margin="0,0,5,0" Click="CenterTv_Click" ToolTip="Center TV Camera on Current View (C)"/>
+                    <Button Content="⛶ Fit" Padding="8,3" FontSize="11" Margin="0,0,8,0" Click="FitMap_Click" ToolTip="Fit Map to DM View (F)"/>
+                    <Button Content="🗑 Delete (Del)" Padding="8,3" FontSize="11" Background="#5A1E28" BorderBrush="#FF4757"
                             Visibility="{Binding SelectedToken, Converter={StaticResource NotNullVis}}" Click="DeleteSelected_Click"/>
-                    <Button Content="🗑 Delete Selected AoE (Del)" Padding="8,3" FontSize="11" Background="#5A1E28" BorderBrush="#FF4757"
+                    <Button Content="🗑 Delete AoE (Del)" Padding="8,3" FontSize="11" Background="#5A1E28" BorderBrush="#FF4757"
                             Visibility="{Binding SelectedAoeTemplate, Converter={StaticResource NotNullVis}}" Click="DeleteSelected_Click"/>
-                    <Button Content="🗑 Delete Selected Pin (Del)" Padding="8,3" FontSize="11" Background="#5A1E28" BorderBrush="#FF4757"
+                    <Button Content="🗑 Delete Pin (Del)" Padding="8,3" FontSize="11" Background="#5A1E28" BorderBrush="#FF4757"
                             Visibility="{Binding SelectedDmPin, Converter={StaticResource NotNullVis}}" Click="DeleteSelected_Click"/>
                 </StackPanel>
 
                 <!-- 2. FOG OF WAR (BRUSH / BOX / POLYGON) OPTIONS -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                             Visibility="{Binding ActiveTool, Converter={StaticResource EnumMatchVis}, ConverterParameter=FogBrush|FogBox|FogPolygon}">
-                    <TextBlock Text="FOG OF WAR" FontSize="11" FontWeight="Bold" Foreground="#00D2FF" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="FOG OF WAR" FontSize="11" FontWeight="Bold" Foreground="#00D2FF" VerticalAlignment="Center" Margin="0,0,8,0"/>
 
                     <RadioButton Style="{StaticResource PillRadio}" GroupName="StripFogOp" Content="☀ Reveal"
                                  IsChecked="{Binding FogOperation, Converter={StaticResource EnumMatchBool}, ConverterParameter=Reveal}"/>
-                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripFogOp" Content="🌑 Hide" Margin="0,0,12,0"
+                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripFogOp" Content="🌑 Hide" Margin="0,0,10,0"
                                  IsChecked="{Binding FogOperation, Converter={StaticResource EnumMatchBool}, ConverterParameter=Hide}"/>
 
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0"
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0"
                                 Visibility="{Binding ActiveTool, Converter={StaticResource EnumMatchVis}, ConverterParameter=FogBrush}">
-                        <TextBlock Text="Radius:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <Slider Minimum="10" Maximum="600" Value="{Binding FogBrushRadius}" Width="125" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <TextBlock Text="{Binding FogBrushRadius, StringFormat={}{0:0} px}" Width="44" FontSize="11.5" VerticalAlignment="Center"/>
+                        <TextBlock Text="Size:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <Button Content="−" Padding="7,2" FontSize="12" FontWeight="Bold" Margin="0,0,4,0" Tag="0.82" Click="BrushSizeStep_Click" ToolTip="Smaller Fog Brush ( [ )"/>
+                        <Slider Minimum="10" Maximum="600" Value="{Binding FogBrushRadius}" Width="105" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <Button Content="+" Padding="7,2" FontSize="12" FontWeight="Bold" Margin="0,0,5,0" Tag="1.22" Click="BrushSizeStep_Click" ToolTip="Larger Fog Brush ( ] )"/>
+                        <TextBlock Text="{Binding FogBrushRadius, StringFormat={}{0:0}px}" Width="40" FontSize="11" VerticalAlignment="Center"/>
                     </StackPanel>
 
-                    <TextBlock Text="Feather:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <Slider Minimum="0" Maximum="1" Value="{Binding FogFeatherSoftness}" Width="88" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="{Binding FogFeatherSoftness, StringFormat={}{0:P0}}" Width="34" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <TextBlock Text="Feather:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <Slider Minimum="0" Maximum="1" Value="{Binding FogFeatherSoftness}" Width="78" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <TextBlock Text="{Binding FogFeatherSoftness, StringFormat={}{0:P0}}" Width="32" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0"/>
 
-                    <TextBlock Text="DM Fog:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <Slider Minimum="0.15" Maximum="0.85" Value="{Binding DmFogOpacity}" Width="88" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="{Binding DmFogOpacity, StringFormat={}{0:P0}}" Width="34" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,12,0"/>
-
-                    <Button Content="☀ Reveal All" Padding="8,3" FontSize="11" Margin="0,0,5,0" Click="RevealAll_Click"/>
-                    <Button Content="🌑 Hide All" Padding="8,3" FontSize="11" Click="HideAll_Click"/>
+                    <TextBlock Text="DM Fog:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <Slider Minimum="0.15" Maximum="0.85" Value="{Binding DmFogOpacity}" Width="78" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <TextBlock Text="{Binding DmFogOpacity, StringFormat={}{0:P0}}" Width="32" FontSize="11" VerticalAlignment="Center"/>
                 </StackPanel>
 
                 <!-- 3. 1-CLICK ROOM PREP OPTIONS -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                             Visibility="{Binding ActiveTool, Converter={StaticResource EnumMatchVis}, ConverterParameter=RoomPrep}">
-                    <TextBlock Text="1-CLICK ROOM PREP" FontSize="11" FontWeight="Bold" Foreground="#FFD166" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                    <TextBlock Text="Click room corners  •  Double-Click, Right-Click, or press Enter to save room badge"
-                               FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,16,0"/>
-                    <CheckBox Content="Show Room Badges" IsChecked="{Binding ShowDmRoomBadges}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                    <CheckBox Content="Show .uvtt Wall Guides" IsChecked="{Binding ShowUvttWallGuides}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                    <Button Content="🗑 Clear All Rooms" Padding="8,3" FontSize="11" Background="#4A1F28" BorderBrush="#FF4757" Click="ClearAllRooms_Click"/>
+                    <TextBlock Text="1-CLICK ROOM PREP" FontSize="11" FontWeight="Bold" Foreground="#FFD166" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="Tap/click room corners  •  Tap 'Save Room' pill, Double-Tap, or press Enter to finish"
+                               FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <CheckBox Content="Room Badges" IsChecked="{Binding ShowDmRoomBadges}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <CheckBox Content="VTT Walls" IsChecked="{Binding ShowUvttWallGuides}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <Button Content="🗑 Clear Rooms" Padding="8,3" FontSize="11" Background="#4A1F28" BorderBrush="#FF4757" Click="ClearAllRooms_Click"/>
                 </StackPanel>
 
                 <!-- 4. 3x3 VISUAL GRID ALIGNMENT OPTIONS -->
@@ -358,23 +519,23 @@
                 <!-- 5. PENCIL & SONAR PING OPTIONS -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                             Visibility="{Binding ActiveTool, Converter={StaticResource EnumMatchVis}, ConverterParameter=Pencil|Ping}">
-                    <TextBlock Text="TACTICAL INK &amp; PING" FontSize="11" FontWeight="Bold" Foreground="#00D2FF" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <Button Width="22" Height="22" Background="#FF4757" Margin="0,0,4,0" Tag="#FF4757" Click="SetPencilColor_Click"/>
-                    <Button Width="22" Height="22" Background="#FFD166" Margin="0,0,4,0" Tag="#FFD166" Click="SetPencilColor_Click"/>
-                    <Button Width="22" Height="22" Background="#00E5FF" Margin="0,0,4,0" Tag="#00E5FF" Click="SetPencilColor_Click"/>
-                    <Button Width="22" Height="22" Background="#2ED573" Margin="0,0,4,0" Tag="#2ED573" Click="SetPencilColor_Click"/>
-                    <Button Width="22" Height="22" Background="#9B5DE5" Margin="0,0,4,0" Tag="#9B5DE5" Click="SetPencilColor_Click"/>
-                    <Button Width="22" Height="22" Background="#FFFFFF" Margin="0,0,12,0" Tag="#FFFFFF" Click="SetPencilColor_Click"/>
+                    <TextBlock Text="TACTICAL INK &amp; PING" FontSize="11" FontWeight="Bold" Foreground="#00D2FF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="22" Padding="0" Background="#FF4757" Margin="0,0,4,0" Tag="#FF4757" Click="SetPencilColor_Click"/>
+                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="22" Padding="0" Background="#FFD166" Margin="0,0,4,0" Tag="#FFD166" Click="SetPencilColor_Click"/>
+                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="22" Padding="0" Background="#00E5FF" Margin="0,0,4,0" Tag="#00E5FF" Click="SetPencilColor_Click"/>
+                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="22" Padding="0" Background="#2ED573" Margin="0,0,4,0" Tag="#2ED573" Click="SetPencilColor_Click"/>
+                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="22" Padding="0" Background="#9B5DE5" Margin="0,0,4,0" Tag="#9B5DE5" Click="SetPencilColor_Click"/>
+                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="22" Padding="0" Background="#FFFFFF" Margin="0,0,10,0" Tag="#FFFFFF" Click="SetPencilColor_Click"/>
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                                 Visibility="{Binding ActiveTool, Converter={StaticResource EnumMatchVis}, ConverterParameter=Pencil}">
-                        <TextBlock Text="Width:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <Slider Minimum="2" Maximum="28" Value="{Binding PencilThickness}" Width="95" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <TextBlock Text="Width:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <Slider Minimum="2" Maximum="28" Value="{Binding PencilThickness}" Width="90" VerticalAlignment="Center" Margin="0,0,10,0"/>
                         <Button Content="🗑 Clear Sketches" Padding="8,3" FontSize="11" Background="#4A1F28" BorderBrush="#FF4757" Click="ClearPencil_Click"/>
                     </StackPanel>
 
-                    <TextBlock Text="Click anywhere to pulse an animated beacon on both DM &amp; Player TV (or Alt+Click from any tool!)"
-                               FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"
+                    <TextBlock Text="Tap or click anywhere to pulse a beacon on DM &amp; Player TV (or Alt+Click from any tool)"
+                               FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"
                                Visibility="{Binding ActiveTool, Converter={StaticResource EnumMatchVis}, ConverterParameter=Ping}"/>
                 </StackPanel>
 
@@ -386,103 +547,102 @@
                                  IsChecked="{Binding StagedScene.Grid.DiagonalRule, Converter={StaticResource EnumMatchBool}, ConverterParameter=Standard5e_5_5_5}"/>
                     <RadioButton Style="{StaticResource PillRadio}" GroupName="StripDiagRule" Content="5-10-5"
                                  IsChecked="{Binding StagedScene.Grid.DiagonalRule, Converter={StaticResource EnumMatchBool}, ConverterParameter=Variant_5_10_5}"/>
-                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripDiagRule" Content="Euclidean" Margin="0,0,14,0"
+                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripDiagRule" Content="Euclidean" Margin="0,0,12,0"
                                  IsChecked="{Binding StagedScene.Grid.DiagonalRule, Converter={StaticResource EnumMatchBool}, ConverterParameter=Euclidean}"/>
-                    <CheckBox Content="Show Distance Measurement Live on Player TV" IsChecked="{Binding ShowRulerOnTv}" VerticalAlignment="Center"/>
+                    <CheckBox Content="Show Measurement on TV" IsChecked="{Binding ShowRulerOnTv}" VerticalAlignment="Center"/>
                 </StackPanel>
 
                 <!-- 7. D&D 5E SPELL AOE TEMPLATE OPTIONS -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                             Visibility="{Binding ActiveTool, Converter={StaticResource EnumMatchVis}, ConverterParameter=PlaceAoe}">
-                    <TextBlock Text="5E SPELL AOE" FontSize="11" FontWeight="Bold" Foreground="#FF6B35" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBlock Text="SPELL AOE" FontSize="11" FontWeight="Bold" Foreground="#FF6B35" VerticalAlignment="Center" Margin="0,0,6,0"/>
                     <RadioButton Style="{StaticResource PillRadio}" GroupName="StripAoeShape" Content="Sphere"
                                  IsChecked="{Binding NewAoeShape, Converter={StaticResource EnumMatchBool}, ConverterParameter=Sphere}"/>
-                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripAoeShape" Content="5e Cone"
+                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripAoeShape" Content="Cone"
                                  IsChecked="{Binding NewAoeShape, Converter={StaticResource EnumMatchBool}, ConverterParameter=Cone}"/>
                     <RadioButton Style="{StaticResource PillRadio}" GroupName="StripAoeShape" Content="Cube"
                                  IsChecked="{Binding NewAoeShape, Converter={StaticResource EnumMatchBool}, ConverterParameter=Cube}"/>
-                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripAoeShape" Content="Line" Margin="0,0,10,0"
+                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripAoeShape" Content="Line" Margin="0,0,8,0"
                                  IsChecked="{Binding NewAoeShape, Converter={StaticResource EnumMatchBool}, ConverterParameter=Line}"/>
 
                     <Button Content="10ft" Padding="6,3" FontSize="11" Margin="0,0,3,0" Tag="10" Click="SetAoeSize_Click"/>
                     <Button Content="15ft" Padding="6,3" FontSize="11" Margin="0,0,3,0" Tag="15" Click="SetAoeSize_Click"/>
                     <Button Content="20ft" Padding="6,3" FontSize="11" Margin="0,0,3,0" Tag="20" Click="SetAoeSize_Click"/>
                     <Button Content="30ft" Padding="6,3" FontSize="11" Margin="0,0,3,0" Tag="30" Click="SetAoeSize_Click"/>
-                    <Button Content="60ft" Padding="6,3" FontSize="11" Margin="0,0,6,0" Tag="60" Click="SetAoeSize_Click"/>
+                    <Button Content="60ft" Padding="6,3" FontSize="11" Margin="0,0,5,0" Tag="60" Click="SetAoeSize_Click"/>
                     <TextBox Text="{Binding NewAoeSizeFeet, StringFormat={}{0:0}, UpdateSourceTrigger=PropertyChanged}" Width="40" VerticalAlignment="Center" Margin="0,0,3,0" ToolTip="Custom Size (ft)"/>
-                    <TextBlock Text="ft" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="ft" FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
 
-                    <Button Width="20" Height="20" Background="#FF6B35" Margin="0,0,3,0" Tag="#FF6B35" Click="SetAoeColor_Click" ToolTip="Fire"/>
-                    <Button Width="20" Height="20" Background="#00E5FF" Margin="0,0,3,0" Tag="#00E5FF" Click="SetAoeColor_Click" ToolTip="Cold / Lightning"/>
-                    <Button Width="20" Height="20" Background="#9B5DE5" Margin="0,0,3,0" Tag="#9B5DE5" Click="SetAoeColor_Click" ToolTip="Arcane / Necrotic"/>
-                    <Button Width="20" Height="20" Background="#2ED573" Margin="0,0,3,0" Tag="#2ED573" Click="SetAoeColor_Click" ToolTip="Acid / Poison"/>
-                    <Button Width="20" Height="20" Background="#FFD166" Margin="0,0,10,0" Tag="#FFD166" Click="SetAoeColor_Click" ToolTip="Radiant"/>
+                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="20" Padding="0" Background="#FF6B35" Margin="0,0,3,0" Tag="#FF6B35" Click="SetAoeColor_Click" ToolTip="Fire"/>
+                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="20" Padding="0" Background="#00E5FF" Margin="0,0,3,0" Tag="#00E5FF" Click="SetAoeColor_Click" ToolTip="Cold / Lightning"/>
+                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="20" Padding="0" Background="#9B5DE5" Margin="0,0,3,0" Tag="#9B5DE5" Click="SetAoeColor_Click" ToolTip="Arcane / Necrotic"/>
+                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="20" Padding="0" Background="#2ED573" Margin="0,0,3,0" Tag="#2ED573" Click="SetAoeColor_Click" ToolTip="Acid / Poison"/>
+                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="20" Padding="0" Background="#FFD166" Margin="0,0,8,0" Tag="#FFD166" Click="SetAoeColor_Click" ToolTip="Radiant"/>
 
-                    <CheckBox Content="Always Show Labels" IsChecked="{Binding ShowAoeLabelsAlways}" VerticalAlignment="Center" Margin="0,0,10,0"
-                              ToolTip="When off, AoE size pills appear cleanly only on hover or selection"/>
+                    <CheckBox Content="Labels" IsChecked="{Binding ShowAoeLabelsAlways}" VerticalAlignment="Center" Margin="0,0,8,0"
+                              ToolTip="Always show AoE size pills (when off, shown cleanly on hover/selection)"/>
 
-                    <Button Content="🗑 Clear All AoEs" Padding="8,3" FontSize="11" Background="#4E1D27" BorderBrush="#FF4757" Click="ClearAllAoes_Click"/>
+                    <Button Content="🗑 Clear" Padding="8,3" FontSize="11" Background="#4E1D27" BorderBrush="#FF4757" Click="ClearAllAoes_Click" ToolTip="Clear All Spell AoEs"/>
                 </StackPanel>
 
                 <!-- 8. MINIATURE GLOW RINGS & MONSTER TOKENS OPTIONS -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                             Visibility="{Binding ActiveTool, Converter={StaticResource EnumMatchVis}, ConverterParameter=PlaceToken}">
-                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripTokKind" Content="◯ Glow Ring"
+                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripTokKind" Content="◯ Ring"
                                  IsChecked="{Binding NewTokenKind, Converter={StaticResource EnumMatchBool}, ConverterParameter=ConditionRing}"/>
-                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripTokKind" Content="● Token" Margin="0,0,8,0"
+                    <RadioButton Style="{StaticResource PillRadio}" GroupName="StripTokKind" Content="● Token" Margin="0,0,6,0"
                                  IsChecked="{Binding NewTokenKind, Converter={StaticResource EnumMatchBool}, ConverterParameter=NumberedToken}"/>
 
                     <Button Content="1×1" Padding="5,3" FontSize="11" Margin="0,0,2,0" Tag="1" Click="SetTokenSize_Click" ToolTip="Medium / Small (1×1)"/>
                     <Button Content="2×2" Padding="5,3" FontSize="11" Margin="0,0,2,0" Tag="2" Click="SetTokenSize_Click" ToolTip="Large (2×2)"/>
                     <Button Content="3×3" Padding="5,3" FontSize="11" Margin="0,0,2,0" Tag="3" Click="SetTokenSize_Click" ToolTip="Huge (3×3)"/>
-                    <Button Content="4×4" Padding="5,3" FontSize="11" Margin="0,0,8,0" Tag="4" Click="SetTokenSize_Click" ToolTip="Gargantuan (4×4)"/>
+                    <Button Content="4×4" Padding="5,3" FontSize="11" Margin="0,0,6,0" Tag="4" Click="SetTokenSize_Click" ToolTip="Gargantuan (4×4)"/>
 
-                    <!-- 1-Click Condition Preset Chips -->
-                    <Button Content="Glow Only" Padding="6,3" FontSize="10.5" Margin="0,0,3,0" BorderBrush="#00E5FF" Tag="GlowOnly" Click="ConditionPreset_Click" ToolTip="Clean hollow ring with no text label"/>
-                    <Button Content="Concentrating" Padding="6,3" FontSize="10.5" Margin="0,0,3,0" BorderBrush="#00E5FF" Tag="Concentrating" Click="ConditionPreset_Click"/>
+                    <!-- Top Quick Presets + Touch-Friendly All-Presets Dropdown -->
+                    <Button Content="Glow" Padding="6,3" FontSize="10.5" Margin="0,0,3,0" BorderBrush="#00E5FF" Tag="GlowOnly" Click="ConditionPreset_Click" ToolTip="Clean hollow ring with no text label"/>
+                    <Button Content="Conc." Padding="6,3" FontSize="10.5" Margin="0,0,3,0" BorderBrush="#00E5FF" Tag="Concentrating" Click="ConditionPreset_Click" ToolTip="Concentrating (Cyan)"/>
                     <Button Content="Bloodied" Padding="6,3" FontSize="10.5" Margin="0,0,3,0" BorderBrush="#FF4757" Tag="Bloodied" Click="ConditionPreset_Click"/>
-                    <Button Content="Blessed" Padding="6,3" FontSize="10.5" Margin="0,0,3,0" BorderBrush="#FFD166" Tag="Blessed" Click="ConditionPreset_Click"/>
-                    <Button Content="Hexed" Padding="6,3" FontSize="10.5" Margin="0,0,3,0" BorderBrush="#9B5DE5" Tag="Hexed" Click="ConditionPreset_Click"/>
-                    <Button Content="Poisoned" Padding="6,3" FontSize="10.5" Margin="0,0,3,0" BorderBrush="#2ED573" Tag="Poisoned" Click="ConditionPreset_Click"/>
-                    <Button Content="Aura 10ft" Padding="6,3" FontSize="10.5" Margin="0,0,3,0" BorderBrush="#FFD166" Tag="Aura10" Click="ConditionPreset_Click"/>
-                    <Button Content="Spirit 15ft" Padding="6,3" FontSize="10.5" Margin="0,0,8,0" BorderBrush="#00F5D4" Tag="Aura15" Click="ConditionPreset_Click"/>
+                    <Button Content="Aura 10ft" Padding="6,3" FontSize="10.5" Margin="0,0,4,0" BorderBrush="#FFD166" Tag="Aura10" Click="ConditionPreset_Click"/>
+                    <Button Content="Presets ▾" Padding="7,3" FontSize="10.5" Margin="0,0,6,0" Background="#22314E" BorderBrush="#4C6494" Click="TokenPresetsMenu_Click" ToolTip="Choose from all 9 condition &amp; aura presets"/>
 
-                    <TextBox Text="{Binding NewTokenLabel, UpdateSourceTrigger=PropertyChanged}" Width="82" VerticalAlignment="Center" Margin="0,0,6,0"
+                    <TextBox Text="{Binding NewTokenLabel, UpdateSourceTrigger=PropertyChanged}" Width="78" VerticalAlignment="Center" Margin="0,0,6,0"
                              ToolTip="Optional Ring/Token Label (leave empty for clean glow-only ring)"/>
-                    <CheckBox Content="Snap" IsChecked="{Binding SnapTokensToGrid}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                    <Button Content="🗑 Clear All" Padding="8,3" FontSize="11" Background="#4E1D27" BorderBrush="#FF4757" Click="ClearAllTokens_Click"/>
+                    <CheckBox Content="Snap" IsChecked="{Binding SnapTokensToGrid}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <Button Content="🗑 Clear" Padding="8,3" FontSize="11" Background="#4E1D27" BorderBrush="#FF4757" Click="ClearAllTokens_Click" ToolTip="Clear All Rings &amp; Tokens"/>
                 </StackPanel>
 
                 <!-- 9. SECRET DM PIN OPTIONS -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                             Visibility="{Binding ActiveTool, Converter={StaticResource EnumMatchVis}, ConverterParameter=PlaceDmPin}">
-                    <TextBlock Text="SECRET DM PINS" FontSize="11" FontWeight="Bold" Foreground="#FFD166" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                    <TextBlock Text="Click map to place a secret room/trap note pin (100% invisible on Player TV)  •  Edit notes in Right Inspector"
-                               FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                    <Button Content="🗑 Clear All Pins" Padding="8,3" FontSize="11" Background="#4E1D27" BorderBrush="#FF4757" Click="ClearAllDmPins_Click"/>
+                    <TextBlock Text="SECRET DM PINS" FontSize="11" FontWeight="Bold" Foreground="#FFD166" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="Tap or click map to place a secret note pin (100% hidden from Player TV)  •  Edit in Right Inspector"
+                               FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <Button Content="🗑 Clear Pins" Padding="8,3" FontSize="11" Background="#4E1D27" BorderBrush="#FF4757" Click="ClearAllDmPins_Click"/>
                 </StackPanel>
 
-            </Grid>
+                </Grid>
+                </ScrollViewer>
+            </DockPanel>
         </Border>
 
         <!-- ==================== ROW 2: MAIN STUDIO WORKSPACE ==================== -->
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="68"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
             <!-- 2A. CRISP VECTOR LEFT TOOL RAIL -->
-            <Border Grid.Column="0" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,1,0">
-                <ScrollViewer VerticalScrollBarVisibility="Hidden">
+            <Border Grid.Column="0" Width="{DynamicResource UiToolRailWidth}" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,1,0">
+                <ScrollViewer VerticalScrollBarVisibility="Hidden" PanningMode="VerticalOnly">
                     <StackPanel Margin="0,6">
                         <RadioButton Style="{StaticResource ToolRailButton}" GroupName="DmTools"
                                      IsChecked="{Binding ActiveTool, Converter={StaticResource EnumMatchBool}, ConverterParameter=PanSelect}"
-                                     ToolTip="Select / Move Elements / Drag TV Frame (Hotkey: 1)">
+                                     ToolTip="Pan Map / Select &amp; Move Elements / Tap Doors / Drag TV Frame (Hotkey: 1)">
                             <StackPanel>
                                 <Path Data="{StaticResource IconSelect}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" Stretch="Uniform" Width="16" Height="16" HorizontalAlignment="Center" Margin="0,0,0,3"/>
-                                <TextBlock Text="Select" FontSize="10" HorizontalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                                <TextBlock Text="Select/Pan" FontSize="9.5" HorizontalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
                             </StackPanel>
                         </RadioButton>
 
@@ -635,6 +795,212 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Top-Center Actionable TV Visibility Status Banners (Dedicated Row 2 below top corners so zero overlap at any width) -->
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,50,12,0">
+                        <Border Background="#EB2C1219" BorderBrush="#FF4757" BorderThickness="1.5"
+                                CornerRadius="7" Padding="12,5" Margin="0,0,0,6"
+                                Visibility="{Binding IsTvBlackoutBannerVisible, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="🌙 Player TV is BLACKED OUT" FontSize="11.5" FontWeight="Bold" Foreground="#FDA4AF" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <Button Content="Show TV (B)" Padding="9,3" FontSize="11" Background="#1B4235" BorderBrush="#2ED573" Click="UnblackoutTv_Click"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#EB2B1E0D" BorderBrush="#F59E0B" BorderThickness="1.5"
+                                CornerRadius="7" Padding="12,5"
+                                Visibility="{Binding IsTvFullyFoggedWarningVisible, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="☁ Player TV is 100% covered by Fog of War" FontSize="11.5" FontWeight="Bold" Foreground="#FCD34D" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <Button Content="☀ Reveal All" Padding="9,3" FontSize="11" Margin="0,0,5,0"
+                                        Background="#1B4235" BorderBrush="#2ED573" Click="RevealAll_Click"/>
+                                <Button Content="🌤 Reveal Outside" Padding="9,3" FontSize="11" Margin="0,0,5,0"
+                                        Background="#16384B" BorderBrush="#00D2FF" Foreground="#FFFFFF"
+                                        Visibility="{Binding StagedScene.HasVttWalls, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
+                                        Click="RevealExteriorFog_Click"
+                                        ToolTip="Reveal open exterior while keeping closed rooms hidden in Fog of War"/>
+                                <Button Content="👁 Enable LoS Fog" Padding="9,3" FontSize="11" Margin="0,0,5,0"
+                                        Background="#1B324B" BorderBrush="#00D2FF"
+                                        Visibility="{Binding StagedScene.IsDcvttScene, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
+                                        Click="EnableLosFog_Click"/>
+                                <Button Content="Brush" Padding="8,3" FontSize="11" Click="SelectFogBrush_Click"
+                                        ToolTip="Switch to Fog Brush to reveal rooms manually"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Top-Right .dcvtt 1-Inch Calibration & Focus-Mode Ambient Preset HUD Pill -->
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12"
+                            Background="#E6131722" BorderBrush="#394666" BorderThickness="1"
+                            CornerRadius="7" Padding="8,4"
+                            Visibility="{Binding StagedScene.IsDcvttScene, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Background="#2D2312" BorderBrush="#A6741D" BorderThickness="1" Padding="7,2"
+                                    Click="JumpToTvCalibrationTab_Click"
+                                    ToolTip="Click to open TV &amp; 1&quot; Calibration settings"
+                                    Visibility="{Binding StagedScene.HasCalibrationBadge, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding StagedScene.CalibrationBadgeText}" FontSize="11" FontWeight="Bold" Foreground="#FBBF24"/>
+                            </Button>
+
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0"
+                                        Visibility="{Binding IsAmbientTopRightVisible, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                                <TextBlock Text="Ambient:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <ComboBox ItemsSource="{Binding StagedScene.LightingPresets}"
+                                          SelectedItem="{Binding StagedScene.ActiveLightingPreset}"
+                                          DisplayMemberPath="Name"
+                                          Width="150" FontSize="11" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Left-Edge Floating Compass-Style Multi-Floor Switcher Rail (FLR) -->
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,46,0,10"
+                            Background="#EB121622" BorderBrush="#33415C" BorderThickness="1"
+                            CornerRadius="8" Padding="6,7" MinWidth="68">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding StagedScene.IsDcvttScene}" Value="True"/>
+                                            <Condition Binding="{Binding IsFlrRailCollapsed}" Value="False"/>
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Border.Resources>
+                            <Style x:Key="FlrToggleChip" TargetType="ToggleButton">
+                                <Setter Property="Background" Value="#1B2133"/>
+                                <Setter Property="Foreground" Value="#94A3B8"/>
+                                <Setter Property="BorderBrush" Value="#2D374E"/>
+                                <Setter Property="BorderThickness" Value="1"/>
+                                <Setter Property="Padding" Value="6,4"/>
+                                <Setter Property="Margin" Value="0,3,0,0"/>
+                                <Setter Property="FontSize" Value="10"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="Cursor" Value="Hand"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="#262F47"/>
+                                                </Trigger>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="#362712"/>
+                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="#F59E0B"/>
+                                                    <Setter Property="Foreground" Value="#FCD34D"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </Border.Resources>
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,5">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource GhostIconButton}" Content="‹" Padding="4,0" FontSize="12" FontWeight="Bold"
+                                        Click="ToggleFlrRailCollapsed_Click" ToolTip="Collapse Floor Switcher"/>
+                                <TextBlock Text="FLR" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center" Margin="2,0,0,0"/>
+                            </DockPanel>
+
+                            <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly">
+                                <ItemsControl ItemsSource="{Binding StagedScene.FloorsTopDown}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Click="DcvttFloorButton_Click" Padding="6,5" Margin="0,2" Cursor="Hand"
+                                                    ToolTip="{Binding Name}">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource DarkButton}">
+                                                        <Setter Property="Background" Value="#1A2030"/>
+                                                        <Setter Property="BorderBrush" Value="#2A334B"/>
+                                                        <Setter Property="BorderThickness" Value="1"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsDmActive}" Value="True">
+                                                                <Setter Property="Background" Value="#362812"/>
+                                                                <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                                <Setter Property="BorderThickness" Value="1.5"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                                <StackPanel>
+                                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                                        <Ellipse Width="5" Height="5" Fill="#2ED573" Margin="0,0,3,0" VerticalAlignment="Center"
+                                                                 Visibility="{Binding IsTvActive, Converter={StaticResource BoolToVis}}"/>
+                                                        <TextBlock Text="{Binding ShortCode}" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#E2E8F0"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsDmActive}" Value="True">
+                                                                            <Setter Property="Foreground" Value="#FCD34D"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding ElevationBadge}" FontSize="9" Foreground="#7D8CA8" HorizontalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+
+                            <Separator Margin="0,6,0,3"
+                                       Visibility="{Binding StagedScene.IsMultiFloor, Converter={StaticResource BoolToVis}}"/>
+
+                            <ToggleButton Style="{StaticResource FlrToggleChip}" Content="Sync TV"
+                                          IsChecked="{Binding StagedScene.SyncTvFloor}"
+                                          Visibility="{Binding StagedScene.IsMultiFloor, Converter={StaticResource BoolToVis}}"
+                                          ToolTip="Lock Player TV elevation to match DM active floor (uncheck to peek privately)"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Collapsed FLR Rail Restore Pill -->
+                    <Button HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,46,0,0"
+                            Padding="6,10" Background="#EB121622" BorderBrush="#33415C" Foreground="#94A3B8"
+                            Content="FLR ›" FontSize="10" FontWeight="Bold" Click="ToggleFlrRailCollapsed_Click"
+                            ToolTip="Expand Floor Switcher">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource DarkButton}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding StagedScene.IsDcvttScene}" Value="True"/>
+                                            <Condition Binding="{Binding IsFlrRailCollapsed}" Value="True"/>
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+
+                    <!-- Bottom-Center Touch Polygon Draft Action Pill (Eliminates Enter/Right-Click/Esc dead-ends on Touch!) -->
+                    <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14"
+                            Background="#F0131A29" BorderBrush="#00D2FF" BorderThickness="1.5"
+                            CornerRadius="8" Padding="10,6"
+                            Visibility="{Binding HasPolygonDraft, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="{Binding PolygonDraftFinishLabel}" IsEnabled="{Binding CanFinishPolygonDraft}"
+                                    Padding="12,5" Margin="0,0,6,0" Background="#1B4235" BorderBrush="#2ED573"
+                                    Click="FinishPolygonDraft_Click" ToolTip="Complete polygon mask or room"/>
+                            <Button Content="↶ Undo Pt" Padding="9,5" Margin="0,0,6,0" Click="UndoPolygonPoint_Click"
+                                    ToolTip="Remove the last placed corner"/>
+                            <Button Content="✕ Cancel" Padding="9,5" Background="#5A1E28" BorderBrush="#FF4757" Click="CancelPolygonDraft_Click"
+                                    ToolTip="Cancel polygon draft (Esc)"/>
+                        </StackPanel>
+                    </Border>
+
                     <!-- Bottom-Right Interactive Camera & Focus Floating Pill -->
                     <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="12"
                             Background="#E6131722" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1"
@@ -682,13 +1048,14 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                             </Button>
-                            <TextBlock Text="Click to Stage Privately on DM  •  Double-Click or 'Push to TV' to Broadcast  •  Right-Click Card for Options"
+                            <TextBlock Text="Tap to Stage on DM  •  Double-Tap or 'Push to TV' to Broadcast  •  ⋮ for Options"
                                        FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
                             <Button DockPanel.Dock="Right" Content="+ Add Scene" Padding="8,2" FontSize="11" Click="AddScene_Click"/>
                         </DockPanel>
 
-                        <ScrollViewer Grid.Row="1" Height="102" Margin="0,4,0,2"
+                        <ScrollViewer Grid.Row="1" Height="106" Margin="0,4,0,2"
                                       HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                      PanningMode="HorizontalOnly"
                                       Visibility="{Binding IsSceneStripExpanded, Converter={StaticResource BoolToVis}}">
                             <StackPanel Orientation="Horizontal">
                                 <ItemsControl ItemsSource="{Binding Scenes}">
@@ -762,8 +1129,10 @@
                                                     </Border>
 
                                                     <DockPanel Grid.Row="1" Margin="2,4,0,0">
-                                                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostIconButton}" Content="✕" Padding="4,0" FontSize="10"
+                                                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostIconButton}" Content="✕" Padding="6,2" FontSize="11"
                                                                 Click="RemoveSceneCard_Click" ToolTip="Remove Scene"/>
+                                                        <Button DockPanel.Dock="Right" Style="{StaticResource GhostIconButton}" Content="⋮" Padding="6,2" FontSize="12" FontWeight="Bold"
+                                                                Click="SceneCardMenuButton_Click" ToolTip="Scene Options (Push, Duplicate, Reorder, Reset Fog)"/>
                                                         <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold"
                                                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                                     </DockPanel>
@@ -775,7 +1144,7 @@
 
                                 <!-- Trailing + Add Map Drop Card -->
                                 <Button Width="130" Margin="0,0,4,0" Background="#161C29" BorderBrush="#2E3B59"
-                                        Click="AddScene_Click" ToolTip="Add 4K/8K Battlemap, .dd2vtt/.uvtt, or MP4/WEBM Video">
+                                        Click="AddScene_Click" ToolTip="Add .dcvtt Multi-Floor Bundle, 4K/8K Battlemap, .dd2vtt/.uvtt, or MP4/WEBM Video">
                                     <StackPanel>
                                         <Path Data="{StaticResource IconPlus}" Fill="#00D2FF" Stretch="Uniform" Width="18" Height="18" HorizontalAlignment="Center" Margin="0,0,0,5"/>
                                         <TextBlock Text="Add Map / Video" FontSize="11" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center"/>
@@ -790,13 +1159,13 @@
             <!-- 2C. COLLAPSIBLE RIGHT INSPECTOR DOCK (4 FOCUSED TABS) -->
             <Border Grid.Column="2" Width="322" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1,0,0,0"
                     Visibility="{Binding IsRightInspectorExpanded, Converter={StaticResource BoolToVis}}">
-                <TabControl Background="Transparent" BorderThickness="0" Padding="0">
+                <TabControl x:Name="InspectorTabControl" Background="Transparent" BorderThickness="0" Padding="0">
                     <TabControl.Resources>
                         <Style TargetType="TabItem">
                             <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
                             <Setter Property="FontWeight" Value="SemiBold"/>
                             <Setter Property="FontSize" Value="11.5"/>
-                            <Setter Property="Padding" Value="10,8"/>
+                            <Setter Property="Padding" Value="{DynamicResource UiTabPadding}"/>
                             <Setter Property="Cursor" Value="Hand"/>
                             <Setter Property="Template">
                                 <Setter.Value>
@@ -817,22 +1186,175 @@
                         </Style>
                     </TabControl.Resources>
 
-                    <!-- ==================== TAB 1: LAYERS, ROOMS & SELECTED ITEM ==================== -->
-                    <TabItem Header="Layers">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <!-- ==================== TAB 1: FOG, LIGHTING, LAYERS & DOSSIERS ==================== -->
+                    <TabItem Header="Fog &amp; Layers">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly" Padding="12">
                             <StackPanel>
-                                <!-- SCENE VISIBILITY & LAYER MANAGER -->
-                                <TextBlock Text="SCENE LAYERS &amp; VISIBILITY" FontSize="11" FontWeight="Bold" Foreground="#00D2FF" Margin="0,0,0,8"/>
+                                <!-- 1. ALWAYS-ACCESSIBLE FOG OF WAR & VISION CARD -->
+                                <Border Background="{StaticResource BgCardBrush}" BorderBrush="#2D4A6E" BorderThickness="1" CornerRadius="6" Padding="9" Margin="0,0,0,10"
+                                        Visibility="{Binding HasStagedScene, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel>
+                                        <TextBlock Text="FOG OF WAR &amp; VISION" FontSize="10.5" FontWeight="Bold" Foreground="#00D2FF" Margin="0,0,0,7"/>
+
+                                        <!-- .dcvtt Fog Mode Switch -->
+                                        <StackPanel Visibility="{Binding StagedScene.IsDcvttScene, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" Margin="0,0,0,7">
+                                            <UniformGrid Columns="2" Margin="0,0,0,5">
+                                                <RadioButton Style="{StaticResource PillRadio}" GroupName="InspectorFogMode" Content="☁ Manual Fog" Margin="0,0,4,0"
+                                                             IsChecked="{Binding StagedScene.UseDynamicLosFog, Converter={StaticResource InverseBool}}"/>
+                                                <RadioButton Style="{StaticResource PillRadio}" GroupName="InspectorFogMode" Content="👁 Dynamic LoS" Margin="0"
+                                                             IsChecked="{Binding StagedScene.UseDynamicLosFog}"/>
+                                            </UniformGrid>
+                                            <TextBlock FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,5">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Text" Value="Paint fog manually, use 'Reveal Outside', or click closed doors to auto-reveal rooms."/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding StagedScene.UseDynamicLosFog}" Value="True">
+                                                                <Setter Property="Text" Value="Auto-reveals exterior &amp; player vision through open doors while keeping closed rooms hidden."/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+
+                                            <!-- Dynamic LoS Exterior Lit option (only visible when Dynamic LoS is ON) -->
+                                            <CheckBox Content="🌤 Exterior Lit (Hide Closed Rooms)"
+                                                      IsChecked="{Binding StagedScene.DynamicLosIncludeExterior}"
+                                                      Visibility="{Binding StagedScene.UseDynamicLosFog, Converter={StaticResource BoolToVis}}"
+                                                      ToolTip="Keep outdoors visible while closed buildings remain fogged until doors open (defaults OFF on underground floors)"/>
+
+                                            <!-- Manual Fog Auto-Reveal on Door Open option (only visible when Manual Fog is ON & floor has walls) -->
+                                            <CheckBox Content="🚪 Auto-Reveal Room on Door Open"
+                                                      IsChecked="{Binding AutoRevealRoomOnDoorOpen}"
+                                                      ToolTip="When opening a closed door in Manual Fog mode, automatically flood-reveal the hidden room behind it (Ctrl+Z undoes both)">
+                                                <CheckBox.Style>
+                                                    <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding StagedScene.UseDynamicLosFog}" Value="False"/>
+                                                                    <Condition Binding="{Binding StagedScene.HasVttWalls}" Value="True"/>
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </MultiDataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </CheckBox.Style>
+                                            </CheckBox>
+                                        </StackPanel>
+
+                                        <UniformGrid Columns="2" Margin="0,0,0,6">
+                                            <Button Content="☀ Reveal All" Padding="6,5" FontSize="11.5" Margin="0,0,4,0"
+                                                    Background="#1B4235" BorderBrush="#2ED573" Click="RevealAll_Click"/>
+                                            <Button Content="🌑 Hide All" Padding="6,5" FontSize="11.5" Margin="4,0,0,0"
+                                                    Click="HideAll_Click"/>
+                                        </UniformGrid>
+
+                                        <Button Content="🌤 Reveal Outside (Keep Closed Rooms Fogged)" Padding="6,5" FontSize="11" Margin="0,0,0,6"
+                                                Background="#16384B" BorderBrush="#00D2FF" Foreground="#FFFFFF"
+                                                Visibility="{Binding StagedScene.HasVttWalls, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
+                                                Click="RevealExteriorFog_Click"
+                                                ToolTip="Flood-reveal the open outdoors while leaving every closed room 100% fogged until you click its door open (Ctrl+Z to undo)"/>
+
+                                        <UniformGrid Columns="4" Margin="0,0,0,8">
+                                            <Button Content="Brush" Padding="3,4" FontSize="10.5" Margin="0,0,3,0" Tag="FogBrush" Click="SelectToolTag_Click"/>
+                                            <Button Content="Box" Padding="3,4" FontSize="10.5" Margin="0,0,3,0" Tag="FogBox" Click="SelectToolTag_Click"/>
+                                            <Button Content="Poly" Padding="3,4" FontSize="10.5" Margin="0,0,3,0" Tag="FogPolygon" Click="SelectToolTag_Click"/>
+                                            <Button Content="Rooms" Padding="3,4" FontSize="10.5" Tag="RoomPrep" Click="SelectToolTag_Click"/>
+                                        </UniformGrid>
+
+                                        <CheckBox Content="Show Fog Preview on DM" IsChecked="{Binding ShowFogOnDm}"
+                                                  ToolTip="Player TV always renders solid fog even when unchecked here!"/>
+                                        <DockPanel Margin="0,3,0,0" IsEnabled="{Binding ShowFogOnDm}">
+                                            <TextBlock Text="DM Fog Opacity:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding DmFogOpacity, StringFormat={}{0:P0}}" Width="34" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                            <Slider Minimum="0.15" Maximum="0.85" Value="{Binding DmFogOpacity}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                        </DockPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 2. .DCVTT LIGHTING & ATMOSPHERE CARD -->
+                                <Border Background="{StaticResource BgCardBrush}" BorderBrush="#6E4E1B" BorderThickness="1" CornerRadius="6" Padding="9" Margin="0,0,0,10"
+                                        Visibility="{Binding StagedScene.IsDcvttScene, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                                    <Border.Resources>
+                                        <Style x:Key="InspectorLightChip" TargetType="ToggleButton">
+                                            <Setter Property="Background" Value="#161B29"/>
+                                            <Setter Property="Foreground" Value="#CBD5E1"/>
+                                            <Setter Property="BorderBrush" Value="#33415C"/>
+                                            <Setter Property="BorderThickness" Value="1"/>
+                                            <Setter Property="MinHeight" Value="{DynamicResource UiControlMinHeight}"/>
+                                            <Setter Property="Padding" Value="6,5"/>
+                                            <Setter Property="Margin" Value="0,0,0,6"/>
+                                            <Setter Property="FontSize" Value="11"/>
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                            <Setter Property="Cursor" Value="Hand"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ToggleButton">
+                                                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="Bd" Property="Background" Value="#252E45"/>
+                                                            </Trigger>
+                                                            <Trigger Property="IsChecked" Value="True">
+                                                                <Setter TargetName="Bd" Property="Background" Value="#362712"/>
+                                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#F59E0B"/>
+                                                                <Setter Property="Foreground" Value="#FCD34D"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </Border.Resources>
+                                    <StackPanel>
+                                        <TextBlock Text="LIGHTING &amp; ATMOSPHERE" FontSize="10.5" FontWeight="Bold" Foreground="#FBBF24" Margin="0,0,0,7"/>
+
+                                        <ToggleButton Style="{StaticResource InspectorLightChip}" Content="☀ Dynamic Floor Lighting &amp; Shadows"
+                                                      IsChecked="{Binding StagedScene.IsDynamicLightingEnabled}"
+                                                      ToolTip="Toggle real-time per-floor 2D raycast lights &amp; doorway shadows"/>
+
+                                        <CheckBox Content="Static Lights (No Flicker · 0% Idle CPU)"
+                                                  IsChecked="{Binding StaticLightsEnabled}"
+                                                  Margin="0,0,0,6"
+                                                  ToolTip="Turn off animated torch/candle flicker for zero idle CPU/GPU usage"/>
+
+                                        <UniformGrid Columns="2" Margin="0,0,0,2">
+                                            <ToggleButton Style="{StaticResource InspectorLightChip}" Content="Daylight Plate" Margin="0,0,3,4"
+                                                          IsChecked="{Binding StagedScene.UseDaylightPlate}"
+                                                          Visibility="{Binding StagedScene.HasAnyDaylightPlate, Converter={StaticResource BoolToVis}}"
+                                                          ToolTip="Switch between lit plate and unlit Daylight base plate"/>
+                                            <ToggleButton Style="{StaticResource InspectorLightChip}" Content="DM Plate (DM)" Margin="3,0,0,4"
+                                                          IsChecked="{Binding StagedScene.UseDmReferencePlate}"
+                                                          Visibility="{Binding StagedScene.HasAnyDmReferencePlate, Converter={StaticResource BoolToVis}}"
+                                                          ToolTip="Overlay DM reference labels on DM screen only (never on Player TV)"/>
+                                        </UniformGrid>
+
+                                        <StackPanel Visibility="{Binding StagedScene.HasLightingPresets, Converter={StaticResource BoolToVis}}" Margin="0,2,0,6">
+                                            <TextBlock Text="Ambient Preset:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,4"/>
+                                            <ComboBox ItemsSource="{Binding StagedScene.LightingPresets}"
+                                                      SelectedItem="{Binding StagedScene.ActiveLightingPreset}"
+                                                      DisplayMemberPath="Name"
+                                                      FontSize="11.5"/>
+                                        </StackPanel>
+
+                                        <UniformGrid Columns="2" Visibility="{Binding StagedScene.ActiveFloorHasPortals, Converter={StaticResource BoolToVis}}">
+                                            <Button Content="🚪 Open All Doors" Padding="4,4" FontSize="10.5" Margin="0,0,3,0"
+                                                    Click="OpenAllFloorDoors_Click" ToolTip="Open every door/gate on this floor"/>
+                                            <Button Content="🚪 Close All Doors" Padding="4,4" FontSize="10.5" Margin="3,0,0,0"
+                                                    Click="CloseAllFloorDoors_Click" ToolTip="Close every door/gate on this floor"/>
+                                        </UniformGrid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 3. SCENE VISIBILITY & LAYER MANAGER -->
+                                <TextBlock Text="SCENE LAYERS &amp; VISIBILITY" FontSize="11" FontWeight="Bold" Foreground="#00D2FF" Margin="0,2,0,8"/>
 
                                 <Border Background="{StaticResource BgCardBrush}" CornerRadius="6" Padding="9,7" Margin="0,0,0,12">
                                     <StackPanel>
-                                        <DockPanel Margin="0,2">
-                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                                <Button Style="{StaticResource GhostIconButton}" Content="☀" Padding="5,1" Click="RevealAll_Click" ToolTip="Reveal All Fog"/>
-                                                <Button Style="{StaticResource GhostIconButton}" Content="🌑" Padding="5,1" Click="HideAll_Click" ToolTip="Reset / Hide All Fog"/>
-                                            </StackPanel>
-                                            <CheckBox Content="Fog Preview on DM" IsChecked="{Binding ShowFogOnDm}" ToolTip="Player TV always renders full fog even when unchecked here!"/>
-                                        </DockPanel>
 
                                         <DockPanel Margin="0,2">
                                             <Button DockPanel.Dock="Right" Style="{StaticResource GhostIconButton}" Click="ClearAllRooms_Click" ToolTip="Clear All 1-Click Rooms">
@@ -877,7 +1399,7 @@
                                         </DockPanel>
 
                                         <Separator Margin="0,5"/>
-                                        <CheckBox Content="Show .uvtt Walls &amp; Doors (DM)" IsChecked="{Binding ShowUvttWallGuides}"/>
+                                        <CheckBox Content="Show VTT Walls, Doors &amp; Lights (DM)" IsChecked="{Binding ShowUvttWallGuides}"/>
                                         <CheckBox Content="Show Green TV Viewport Guide" IsChecked="{Binding ShowTvFrameGuide}"/>
                                     </StackPanel>
                                 </Border>
@@ -912,8 +1434,12 @@
                                             <TextBox Text="{Binding SelectedAoeTemplate.Label, UpdateSourceTrigger=PropertyChanged}"/>
                                         </DockPanel>
                                         <DockPanel Margin="0,0,0,4">
-                                            <TextBlock Text="Aim Angle:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}"/>
-                                            <TextBlock DockPanel.Dock="Right" Text="{Binding SelectedAoeTemplate.DirectionDegrees, StringFormat={}{0:0}°}" FontSize="11.5" HorizontalAlignment="Right"/>
+                                            <TextBlock Text="Aim Angle:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button Content="-15°" Padding="6,2" FontSize="10.5" Margin="0,0,3,0" Tag="-15" Click="RotateAoeStep_Click" ToolTip="Rotate Counter-Clockwise 15°"/>
+                                                <TextBlock Text="{Binding SelectedAoeTemplate.DirectionDegrees, StringFormat={}{0:0}°}" Width="34" FontSize="11.5" TextAlignment="Center" VerticalAlignment="Center"/>
+                                                <Button Content="+15°" Padding="6,2" FontSize="10.5" Margin="3,0,0,0" Tag="15" Click="RotateAoeStep_Click" ToolTip="Rotate Clockwise 15°"/>
+                                            </StackPanel>
                                         </DockPanel>
                                         <Slider Minimum="-180" Maximum="180" Value="{Binding SelectedAoeTemplate.DirectionDegrees}" Margin="0,0,0,6"/>
                                         <CheckBox Content="Visible to Players on TV" IsChecked="{Binding SelectedAoeTemplate.VisibleToPlayers}"/>
@@ -921,22 +1447,116 @@
                                     </StackPanel>
                                 </Border>
 
-                                <!-- SELECTED DM SECRET PIN INSPECTOR -->
+                                <!-- SELECTED DM ENCOUNTER DOSSIER / SECRET PIN INSPECTOR -->
                                 <Border Background="{StaticResource BgCardBrush}" BorderBrush="#FFD166" BorderThickness="1" CornerRadius="6" Padding="9" Margin="0,0,0,12"
                                         Visibility="{Binding SelectedDmPin, Converter={StaticResource NotNullVis}}">
                                     <StackPanel>
-                                        <TextBlock Text="🔒 SECRET DM PIN (NEVER ON TV)" FontSize="10.5" FontWeight="Bold" Foreground="#FFD166" Margin="0,0,0,6"/>
+                                        <DockPanel Margin="0,0,0,6">
+                                            <Border DockPanel.Dock="Right" Background="#362712" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="6,0,0,0">
+                                                <TextBlock Text="{Binding SelectedDmPin.Badge}" FontSize="9.5" FontWeight="Bold" Foreground="#FCD34D"/>
+                                            </Border>
+                                            <TextBlock Text="DM PIN &amp; ENCOUNTER DOSSIER" FontSize="10.5" FontWeight="Bold" Foreground="#FFD166" VerticalAlignment="Center"/>
+                                        </DockPanel>
+
                                         <Grid Margin="0,0,0,6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="56"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBox Grid.Column="0" Text="{Binding SelectedDmPin.Code, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0" ToolTip="Map Badge Code"/>
-                                            <TextBox Grid.Column="1" Text="{Binding SelectedDmPin.Title, UpdateSourceTrigger=PropertyChanged}" ToolTip="Room / Trap Title"/>
+                                            <TextBox Grid.Column="1" Text="{Binding SelectedDmPin.Title, UpdateSourceTrigger=PropertyChanged}" ToolTip="Room / Encounter Title"/>
                                         </Grid>
+
+                                        <CheckBox Content="Reveal Pin to Players on TV (Spoiler-Safe)"
+                                                  IsChecked="{Binding SelectedDmPin.RevealedToPlayers}"
+                                                  Margin="0,0,0,8" FontWeight="SemiBold" Foreground="#2ED573"
+                                                  ToolTip="When unchecked, this pin is STRICTLY hidden from the Player TV Display"/>
+
+                                        <!-- Boxed Read-Aloud Text (Visible when ReadAloud is present) -->
+                                        <Border Background="#1B1814" BorderBrush="#F59E0B" BorderThickness="3,0,0,0" CornerRadius="4" Padding="8,6" Margin="0,0,0,8"
+                                                Visibility="{Binding SelectedDmPin.HasReadAloud, Converter={StaticResource BoolToVis}}">
+                                            <StackPanel>
+                                                <DockPanel Margin="0,0,0,4">
+                                                    <Button DockPanel.Dock="Right" Style="{StaticResource GhostIconButton}" Content="Copy" FontSize="10" Padding="5,1" Click="CopyReadAloud_Click"/>
+                                                    <TextBlock Text="READ-ALOUD BOX TEXT" FontSize="9.5" FontWeight="Bold" Foreground="#F59E0B" VerticalAlignment="Center"/>
+                                                </DockPanel>
+                                                <TextBlock Text="{Binding SelectedDmPin.ReadAloud}" TextWrapping="Wrap" FontSize="11.5" FontStyle="Italic" Foreground="#FDE68A"/>
+                                            </StackPanel>
+                                        </Border>
+
                                         <TextBox Text="{Binding SelectedDmPin.Notes, UpdateSourceTrigger=PropertyChanged}"
-                                                 AcceptsReturn="True" TextWrapping="Wrap" Height="125" VerticalScrollBarVisibility="Auto"/>
-                                        <Button Content="Delete Secret Pin (Del)" Background="#5A1E28" BorderBrush="#FF4757" Margin="0,6,0,0" Click="DeleteSelected_Click"/>
+                                                 AcceptsReturn="True" TextWrapping="Wrap" MinHeight="95" MaxHeight="180" VerticalScrollBarVisibility="Auto"/>
+
+                                        <TextBlock Text="{Binding SelectedDmPin.TagsDisplay}" FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,6,0,0"
+                                                   Visibility="{Binding SelectedDmPin.HasTags, Converter={StaticResource BoolToVis}}"/>
+
+                                        <!-- Clickable [[Wiki-Links]] -->
+                                        <StackPanel Margin="0,6,0,0" Visibility="{Binding SelectedDmPin.HasWikiLinks, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="LINKED REFERENCES:" FontSize="9.5" FontWeight="Bold" Foreground="#00D2FF" Margin="0,0,0,4"/>
+                                            <ItemsControl ItemsSource="{Binding SelectedPinWikiLinks}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel/>
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Button Content="{Binding DisplayText}" Padding="7,2" Margin="0,0,4,4" FontSize="10.5"
+                                                                Background="#162A3E" BorderBrush="#00D2FF" Foreground="#7DD3FC"
+                                                                Click="WikiLinkChip_Click" ToolTip="{Binding Target}"/>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+
+                                        <Button Content="Delete DM Pin (Del)" Background="#5A1E28" BorderBrush="#FF4757" Margin="0,8,0,0" Click="DeleteSelected_Click"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- WORLD ATLAS MODE NAVIGATOR (Visible when .dcvtt mode == "world") -->
+                                <Border Background="{StaticResource BgCardBrush}" BorderBrush="#00D2FF" BorderThickness="1" CornerRadius="6" Padding="9" Margin="0,0,0,12"
+                                        Visibility="{Binding StagedScene.IsWorldMode, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                                    <StackPanel>
+                                        <TextBlock Text="WORLD ATLAS &amp; OVERLAND SCALE" FontSize="10.5" FontWeight="Bold" Foreground="#00D2FF" Margin="0,0,0,4"/>
+                                        <TextBlock Text="{Binding StagedScene.WorldScaleSummary}" FontSize="11" Foreground="#2ED573" Margin="0,0,0,8"/>
+
+                                        <TextBlock Text="Jump to Place / Label:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,3"/>
+                                        <TextBox Text="{Binding StagedScene.WorldLabelSearchQuery, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" ToolTip="Search world atlas labels..."/>
+
+                                        <ScrollViewer MaxHeight="130" VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly" Margin="0,0,0,8">
+                                            <ItemsControl ItemsSource="{Binding StagedScene.FilteredWorldLabels}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Button Margin="0,1.5" Padding="6,3" HorizontalContentAlignment="Stretch" Click="WorldLabelJump_Click">
+                                                            <DockPanel>
+                                                                <Border DockPanel.Dock="Right" Background="#4E3814" CornerRadius="3" Padding="4,0" Margin="4,0,0,0"
+                                                                        Visibility="{Binding DmOnly, Converter={StaticResource BoolToVis}}">
+                                                                    <TextBlock Text="DM" FontSize="9" FontWeight="Bold" Foreground="#FFD166"/>
+                                                                </Border>
+                                                                <TextBlock DockPanel.Dock="Right" Text="{Binding Category}" FontSize="10" Foreground="{StaticResource TextMutedBrush}" Margin="4,0,0,0"/>
+                                                                <TextBlock Text="{Binding Text}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                                            </DockPanel>
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+
+                                        <TextBlock Text="Sub-Map Pins:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,3"/>
+                                        <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly">
+                                            <ItemsControl ItemsSource="{Binding StagedScene.WorldSubMapPins}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Button Margin="0,1.5" Padding="6,3" HorizontalContentAlignment="Stretch" Click="WorldSubMapPinJump_Click">
+                                                            <DockPanel>
+                                                                <TextBlock DockPanel.Dock="Right" Text="{Binding LinkedDocTitle}" FontSize="10" Foreground="#7DD3FC" Margin="4,0,0,0"/>
+                                                                <TextBlock Text="{Binding Label}" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                            </DockPanel>
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
                                     </StackPanel>
                                 </Border>
 
@@ -966,7 +1586,22 @@
                                                         </Ellipse>
                                                         <Button DockPanel.Dock="Right" Style="{StaticResource GhostIconButton}" Content="✕" Padding="5,2" Margin="2,0,0,0" Click="DeleteRoomItem_Click" ToolTip="Delete Room"/>
                                                         <Button DockPanel.Dock="Right" Style="{StaticResource GhostIconButton}" Content="🎯" Padding="5,2" Margin="2,0,0,0" Click="FocusRoomItem_Click" ToolTip="Center TV on Room"/>
-                                                        <Button DockPanel.Dock="Right" Content="Toggle" Padding="7,2" FontSize="10.5" Margin="4,0,0,0" Click="ToggleRoomItem_Click"/>
+                                                        <Button DockPanel.Dock="Right" Padding="8,2" FontSize="10.5" Margin="4,0,0,0" Click="ToggleRoomItem_Click">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource DarkButton}">
+                                                                    <Setter Property="Content" Value="Reveal"/>
+                                                                    <Setter Property="Background" Value="#1D4334"/>
+                                                                    <Setter Property="BorderBrush" Value="#2ED573"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsRevealed}" Value="True">
+                                                                            <Setter Property="Content" Value="Hide"/>
+                                                                            <Setter Property="Background" Value="#4A3714"/>
+                                                                            <Setter Property="BorderBrush" Value="#F59E0B"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
                                                         <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" FontSize="11.5"/>
                                                     </DockPanel>
                                                 </DataTemplate>
@@ -980,7 +1615,7 @@
 
                     <!-- ==================== TAB 2: HANDOUT GALLERY ==================== -->
                     <TabItem Header="Handouts">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly" Padding="12">
                             <StackPanel>
                                 <TextBlock Text="PRE-STAGED TV HANDOUT GALLERY" FontSize="11" FontWeight="Bold" Foreground="#00D2FF" Margin="0,0,0,6"/>
                                 <TextBlock Text="Prep monster portraits, NPC art, letters, and item cards ahead of session and project them to the TV in 1 click:"
@@ -1044,7 +1679,7 @@
 
                     <!-- ==================== TAB 3: GRID & MEDIA ==================== -->
                     <TabItem Header="Grid &amp; Media">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly" Padding="12">
                             <StackPanel IsEnabled="{Binding HasStagedScene}">
                                 <TextBlock Text="MAP GRID CALIBRATION" FontSize="11" FontWeight="Bold" Foreground="#00D2FF" Margin="0,0,0,8"/>
 
@@ -1056,12 +1691,14 @@
 
                                 <TextBlock Text="Grid Geometry:" Foreground="{StaticResource TextMutedBrush}" FontSize="12" Margin="0,0,0,4"/>
                                 <WrapPanel Margin="0,0,0,10">
-                                    <RadioButton Style="{StaticResource PillRadio}" GroupName="TabGridGeom" Content="Square"
+                                    <RadioButton Style="{StaticResource PillRadio}" GroupName="TabGridGeom" Content="Square" Margin="0,0,4,4"
                                                  IsChecked="{Binding StagedScene.Grid.GridType, Converter={StaticResource EnumMatchBool}, ConverterParameter=Square}"/>
-                                    <RadioButton Style="{StaticResource PillRadio}" GroupName="TabGridGeom" Content="Hex Pointy"
+                                    <RadioButton Style="{StaticResource PillRadio}" GroupName="TabGridGeom" Content="Hex Pointy" Margin="0,0,4,4"
                                                  IsChecked="{Binding StagedScene.Grid.GridType, Converter={StaticResource EnumMatchBool}, ConverterParameter=HexPointyTop}"/>
-                                    <RadioButton Style="{StaticResource PillRadio}" GroupName="TabGridGeom" Content="Hex Flat"
+                                    <RadioButton Style="{StaticResource PillRadio}" GroupName="TabGridGeom" Content="Hex Flat" Margin="0,0,4,4"
                                                  IsChecked="{Binding StagedScene.Grid.GridType, Converter={StaticResource EnumMatchBool}, ConverterParameter=HexFlatTop}"/>
+                                    <RadioButton Style="{StaticResource PillRadio}" GroupName="TabGridGeom" Content="Lat-Lon" Margin="0,0,4,4"
+                                                 IsChecked="{Binding StagedScene.Grid.GridType, Converter={StaticResource EnumMatchBool}, ConverterParameter=LatLon}"/>
                                 </WrapPanel>
 
                                 <DockPanel Margin="0,0,0,4">
@@ -1096,10 +1733,10 @@
 
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                                     <TextBlock Text="Color:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource TextMutedBrush}"/>
-                                    <Button Width="24" Height="24" Background="#FFFFFF" Margin="0,0,5,0" Tag="#FFFFFF" Click="SetGridColor_Click"/>
-                                    <Button Width="24" Height="24" Background="#000000" Margin="0,0,5,0" Tag="#000000" Click="SetGridColor_Click"/>
-                                    <Button Width="24" Height="24" Background="#FFD166" Margin="0,0,5,0" Tag="#FFD166" Click="SetGridColor_Click"/>
-                                    <Button Width="24" Height="24" Background="#00E5FF" Tag="#00E5FF" Click="SetGridColor_Click"/>
+                                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="24" Padding="0" Background="#FFFFFF" Margin="0,0,5,0" Tag="#FFFFFF" Click="SetGridColor_Click"/>
+                                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="24" Padding="0" Background="#000000" Margin="0,0,5,0" Tag="#000000" Click="SetGridColor_Click"/>
+                                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="24" Padding="0" Background="#FFD166" Margin="0,0,5,0" Tag="#FFD166" Click="SetGridColor_Click"/>
+                                    <Button Width="{DynamicResource UiSwatchSize}" Height="{DynamicResource UiSwatchSize}" MinHeight="24" Padding="0" Background="#00E5FF" Tag="#00E5FF" Click="SetGridColor_Click"/>
                                 </StackPanel>
 
                                 <TextBlock Text="Ruler Diagonal Rule:" Foreground="{StaticResource TextMutedBrush}" FontSize="12" Margin="0,0,0,4"/>
@@ -1128,7 +1765,7 @@
 
                     <!-- ==================== TAB 4: TV & 1" PHYSICAL MINI SCALE ==================== -->
                     <TabItem Header="TV &amp; 1&quot;">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly" Padding="12">
                             <StackPanel>
                                 <TextBlock Text="TV CAMERA SYNCHRONIZATION" FontSize="11" FontWeight="Bold" Foreground="#00D2FF" Margin="0,0,0,8"/>
 
@@ -1202,12 +1839,19 @@
         </Grid>
 
         <!-- ==================== ROW 3: BOTTOM STATUS & CHEAT-SHEET BAR ==================== -->
-        <Border Grid.Row="3" Background="#10131C" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="12,0">
+        <Border Grid.Row="3" MinHeight="{DynamicResource UiStatusBarHeight}" Background="#10131C" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="12,0">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Mid-Drag: Pan  •  Wheel: Zoom  •  C: Center TV  •  Alt+Click: Ping  •  F12: TV On/Off  •  B: Blackout  •  Tab: Focus  •  "
+                    <Button Content="{Binding UpdateAvailableBadgeText}"
+                            Visibility="{Binding HasAvailableUpdate, Converter={StaticResource BoolToVis}}"
+                            Padding="8,2" MinHeight="20" FontSize="11" FontWeight="Bold" Margin="0,0,8,0"
+                            Background="#143B2E" BorderBrush="#2ED573" Foreground="#6EE7B7"
+                            Click="OpenAvailableUpdate_Click"
+                            ToolTip="Click to view release notes and update Dice Chaos Display from GitHub"/>
+                    <TextBlock Text="{Binding PerformanceStatusBadge}" FontSize="11" FontWeight="SemiBold" Foreground="#6EE7B7" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBlock Text="•  2-Finger Pinch/Pan  •  F12: TV  •  B: Blackout  •  Tab: Focus  •  "
                                FontSize="11" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
-                    <Button Style="{StaticResource GhostIconButton}" Content="F1: Shortcuts" Padding="5,1" Foreground="#00D2FF" FontWeight="SemiBold" Click="OpenShortcuts_Click"/>
+                    <Button Style="{StaticResource GhostIconButton}" Content="F1: Controls" Padding="6,1" Foreground="#00D2FF" FontWeight="SemiBold" Click="OpenShortcuts_Click"/>
                 </StackPanel>
                 <TextBlock Text="{Binding StatusMessage}" FontSize="11.5" Foreground="#CBD5E1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             </DockPanel>

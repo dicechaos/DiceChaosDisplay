@@ -88,6 +88,33 @@ public static class ViewportMath
     }
 
     /// <summary>
+    /// Applies simultaneous two-finger pinch-zoom and pan so the exact map point under
+    /// prevMidpointScreen stays locked under currMidpointScreen at any rotation angle.
+    /// </summary>
+    public static CameraState ApplyTouchManipulation(
+        CameraState current,
+        Size viewportSize,
+        Point prevMidpointScreen,
+        Point currMidpointScreen,
+        double scaleRatio)
+    {
+        if (double.IsNaN(scaleRatio) || double.IsInfinity(scaleRatio) || scaleRatio <= 0.0)
+            scaleRatio = 1.0;
+
+        Point mapAnchor = ScreenToMap(prevMidpointScreen, current, viewportSize);
+        double newZoom = Math.Clamp(current.Zoom * scaleRatio, MinZoom, MaxZoom);
+
+        var tempCamera = current with { Zoom = newZoom };
+        Point newMapAtCurr = ScreenToMap(currMidpointScreen, tempCamera, viewportSize);
+
+        return new CameraState(
+            current.CenterMapX + (mapAnchor.X - newMapAtCurr.X),
+            current.CenterMapY + (mapAnchor.Y - newMapAtCurr.Y),
+            newZoom,
+            current.RotationDegrees);
+    }
+
+    /// <summary>
     /// Computes a CameraState that fits the entire map inside the viewport with optional padding.
     /// </summary>
     public static CameraState FitMapToViewport(
@@ -155,5 +182,43 @@ public static class ViewportMath
         };
 
         return cells * grid.FeetPerCell;
+    }
+
+    public static double GetMilesPerDay(string? travelMode, double? customMilesPerDay = null) =>
+        (travelMode ?? "walk").ToLowerInvariant() switch
+        {
+            "horse" => 30.0,
+            "wagon" => 18.0,
+            "ship" => 48.0,
+            "airship" => 144.0,
+            "carpet" => 120.0,
+            "custom" => Math.Max(1.0, customMilesPerDay ?? 24.0),
+            _ => 24.0
+        };
+
+    public static string FormatRulerLabel(Point a, Point b, GridSettings grid, DcvttWorldMeta? worldMeta = null)
+    {
+        if (worldMeta?.ScaleBar is { } sb && sb.MilesPerCell > 0)
+        {
+            double ppc = Math.Max(1.0, grid.PixelsPerCell);
+            double cells = Math.Sqrt(Math.Pow(b.X - a.X, 2) + Math.Pow(b.Y - a.Y, 2)) / ppc;
+            double distInUnits = cells * sb.MilesPerCell;
+            string unitLower = (sb.Unit ?? "miles").ToLowerInvariant();
+            double miles = unitLower switch
+            {
+                "km" => distInUnits * 0.621371,
+                "leagues" => distInUnits * 3.0,
+                _ => distInUnits
+            };
+            double mpDay = GetMilesPerDay(worldMeta.TravelMode, worldMeta.TravelCustomMilesPerDay);
+            double days = miles / mpDay;
+            string timeText = days < 1.0 ? $"{days * 24.0:0.#} hrs" : $"{days:0.#} days";
+            string modeName = string.IsNullOrWhiteSpace(worldMeta.TravelMode) ? "walk" : worldMeta.TravelMode;
+            return $"{distInUnits:0.#} {sb.Unit} • {timeText} ({modeName})";
+        }
+
+        double distFeet = MeasureDistanceFeet(a, b, grid);
+        double squares = distFeet / Math.Max(1.0, grid.FeetPerCell);
+        return $"{distFeet:0.#} {grid.CellScaleUnit} ({squares:0.#} sq)";
     }
 }

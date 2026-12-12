@@ -26,7 +26,8 @@ public enum GridType
 {
     Square,
     HexFlatTop,
-    HexPointyTop
+    HexPointyTop,
+    LatLon
 }
 
 public enum DiagonalRule
@@ -61,5 +62,6 @@ public enum SceneMediaType
 {
     StaticImage,
     UvttBundle,
-    VideoMap
+    VideoMap,
+    DcvttBundle
 }

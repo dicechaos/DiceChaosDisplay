@@ -68,11 +68,70 @@ public sealed class DmPinModel : ObservableObject
     private string _notes = "";
     private string _colorHex = "#FFD166";
 
+    private string? _sourceNoteId;
+    private int _pinNumber;
+    private int _floorNumber;
+    private string _badge = "NOTE";
+    private string _readAloud = "";
+    private List<string> _tags = new();
+    private List<string> _aliases = new();
+    private bool _revealedToPlayers;
+    private string? _levelId;
+    private string? _linkedDocId;
+
     public Guid Id { get => _id; set => SetProperty(ref _id, value); }
     public double MapX { get => _mapX; set => SetProperty(ref _mapX, value); }
     public double MapY { get => _mapY; set => SetProperty(ref _mapY, value); }
     public string Code { get => _code; set => SetProperty(ref _code, value); }
     public string Title { get => _title; set => SetProperty(ref _title, value); }
-    public string Notes { get => _notes; set => SetProperty(ref _notes, value); }
+    public string Notes
+    {
+        get => _notes;
+        set
+        {
+            if (SetProperty(ref _notes, value))
+                OnPropertyChanged(nameof(HasWikiLinks));
+        }
+    }
     public string ColorHex { get => _colorHex; set => SetProperty(ref _colorHex, value); }
+
+    public string? SourceNoteId { get => _sourceNoteId; set => SetProperty(ref _sourceNoteId, value); }
+    public int PinNumber { get => _pinNumber; set => SetProperty(ref _pinNumber, value); }
+    public int FloorNumber { get => _floorNumber; set => SetProperty(ref _floorNumber, value); }
+    public string Badge { get => _badge; set => SetProperty(ref _badge, string.IsNullOrWhiteSpace(value) ? "NOTE" : value); }
+    public string ReadAloud
+    {
+        get => _readAloud;
+        set
+        {
+            if (SetProperty(ref _readAloud, value))
+            {
+                OnPropertyChanged(nameof(HasReadAloud));
+                OnPropertyChanged(nameof(HasWikiLinks));
+            }
+        }
+    }
+    public List<string> Tags
+    {
+        get => _tags;
+        set
+        {
+            if (SetProperty(ref _tags, value ?? new()))
+            {
+                OnPropertyChanged(nameof(HasTags));
+                OnPropertyChanged(nameof(TagsDisplay));
+            }
+        }
+    }
+    public List<string> Aliases { get => _aliases; set => SetProperty(ref _aliases, value ?? new()); }
+    public bool RevealedToPlayers { get => _revealedToPlayers; set => SetProperty(ref _revealedToPlayers, value); }
+    public string? LevelId { get => _levelId; set => SetProperty(ref _levelId, value); }
+    public string? LinkedDocId { get => _linkedDocId; set => SetProperty(ref _linkedDocId, value); }
+
+    public bool HasReadAloud => !string.IsNullOrWhiteSpace(_readAloud);
+    public bool HasTags => _tags.Count > 0;
+    public string TagsDisplay => string.Join(" · ", _tags.Select(t => $"#{t}"));
+    public bool HasWikiLinks =>
+        (_notes?.Contains("[[", StringComparison.Ordinal) ?? false) ||
+        (_readAloud?.Contains("[[", StringComparison.Ordinal) ?? false);
 }

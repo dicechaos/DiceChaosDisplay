@@ -10,14 +10,14 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
 
-    <Version>1.0.0</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
-    <Product>DiceChaos Display</Product>
+    <Version>1.1.0-beta.1</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
+    <Product>Dice Chaos Display</Product>
     <Authors>Gus (dicechaos.com)</Authors>
-    <Company>DiceChaos (dicechaos.com)</Company>
-    <Copyright>Copyright © 2026 Gus / DiceChaos (https://dicechaos.com)</Copyright>
-    <Description>A native Windows DM Studio paired with a borderless Player TV Display for playing D&amp;D and TTRPGs with real physical miniatures at locked 60 FPS.</Description>
+    <Company>Dice Chaos (dicechaos.com)</Company>
+    <Copyright>Copyright © 2026 Gus / Dice Chaos (https://dicechaos.com)</Copyright>
+    <Description>Dice Chaos Display — a native Windows offline 4K/8K tabletop battlemap controller paired with a borderless Player TV Display for playing D&amp;D and TTRPGs with real physical miniatures.</Description>
     <PackageProjectUrl>https://dicechaos.com</PackageProjectUrl>
     <RepositoryUrl>https://github.com/dicechaos/DiceChaosDisplay</RepositoryUrl>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
