@@ -293,7 +293,8 @@ public sealed class GitHubUpdateService : IDisposable
         GitHubReleaseInfo release,
         IProgress<UpdateDownloadProgress>? progress = null,
         string? customUpdatesRoot = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool requireSha256 = true)
     {
         if (string.IsNullOrWhiteSpace(release.AssetDownloadUrl) || string.IsNullOrWhiteSpace(release.AssetName))
             throw new InvalidOperationException("This GitHub release does not contain a downloadable Windows x64 portable .zip package.");
@@ -361,6 +362,10 @@ public sealed class GitHubUpdateService : IDisposable
                 if (Uri.TryCreate(release.ChecksumsAssetUrl, UriKind.Absolute, out var sumUri) && IsTrustedDownloadUri(sumUri))
                 {
                     using var sumResp = await _http.GetAsync(sumUri, ct);
+                    if (sumResp.RequestMessage?.RequestUri is { } finalSumUri && !IsTrustedDownloadUri(finalSumUri))
+                    {
+                        throw new InvalidOperationException($"Blocked checksum redirect to untrusted host: {finalSumUri.Host}");
+                    }
                     if (sumResp.IsSuccessStatusCode)
                     {
                         string sumText = await sumResp.Content.ReadAsStringAsync(ct);
@@ -379,6 +384,11 @@ public sealed class GitHubUpdateService : IDisposable
                         $"SHA-256 checksum mismatch! Expected {expectedSha[..12]}..., got {actualSha[..12]}.... Update aborted for safety.");
                 }
                 verified = true;
+            }
+            else if (requireSha256)
+            {
+                throw new InvalidDataException(
+                    "Could not verify a trusted SHA-256 checksum for this release. Auto-update aborted for safety — please download manually from GitHub Releases.");
             }
 
             // 3. Extract safely (Zip-Slip protected) and locate DiceChaosDisplay.exe
@@ -404,7 +414,7 @@ public sealed class GitHubUpdateService : IDisposable
         string targetName = Path.GetFileName(assetFileName);
         foreach (string rawLine in checksumsText.Split('\n'))
         {
-            string line = rawLine.Trim();
+            string line = rawLine.Trim().TrimStart('\uFEFF');
             if (string.IsNullOrEmpty(line) || line.StartsWith('#')) continue;
 
             // Format: "<64-hex>  <filename>" or "<64-hex> *<filename>"
@@ -520,7 +530,8 @@ param(
     [string]$ZipPath = '',
     [string]$ExeName = 'DiceChaosDisplay.exe',
     [string]$LogPath = '',
-    [switch]$NoRelaunch
+    [switch]$NoRelaunch,
+    [switch]$RelaunchUnelevated
 )
 
 $ErrorActionPreference = 'Continue'
@@ -548,7 +559,14 @@ if ($rc -ge 8) {
         Remove-Item -Path $LogPath -Force -ErrorAction SilentlyContinue
     }
     if (Test-Path $StagedDir) {
+        $stagedParent = Split-Path -Path $StagedDir -Parent
         Remove-Item -Path $StagedDir -Recurse -Force -ErrorAction SilentlyContinue
+        # If this was a single-folder wrapped ZIP (...\staged\<wrapper>), remove the now-empty staged\ parent too
+        if (-not [string]::IsNullOrWhiteSpace($stagedParent) -and (Split-Path -Path $stagedParent -Leaf) -ieq 'staged' -and (Test-Path $stagedParent)) {
+            if (-not (Get-ChildItem -Path $stagedParent -Force -ErrorAction SilentlyContinue)) {
+                Remove-Item -Path $stagedParent -Force -ErrorAction SilentlyContinue
+            }
+        }
     }
     if (-not [string]::IsNullOrWhiteSpace($ZipPath) -and (Test-Path $ZipPath)) {
         Remove-Item -Path $ZipPath -Force -ErrorAction SilentlyContinue
@@ -558,7 +576,12 @@ if ($rc -ge 8) {
 if (-not $NoRelaunch) {
     $exePath = Join-Path $TargetDir $ExeName
     if (Test-Path $exePath) {
-        Start-Process -FilePath $exePath -WorkingDirectory $TargetDir
+        if ($RelaunchUnelevated) {
+            # Relaunch via Explorer's medium-integrity desktop shell so drag-and-drop works normally (no UIPI block)
+            Start-Process -FilePath 'explorer.exe' -ArgumentList "`"$exePath`""
+        } else {
+            Start-Process -FilePath $exePath -WorkingDirectory $TargetDir
+        }
     }
 }
 """;
@@ -592,7 +615,7 @@ if (-not $NoRelaunch) {
             string args =
                 $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\" " +
                 $"-ProcessId {pid} -StagedDir \"{stagedDir}\" -TargetDir \"{targetDir}\" " +
-                $"-ZipPath \"{staged.ZipFilePath}\" -ExeName \"DiceChaosDisplay.exe\" -LogPath \"{UpdateErrorLogPath}\"";
+                $"-ZipPath \"{staged.ZipFilePath}\" -ExeName \"DiceChaosDisplay.exe\" -LogPath \"{UpdateErrorLogPath}\" -RelaunchUnelevated";
 
             var psi = new ProcessStartInfo
             {
@@ -639,22 +662,32 @@ if (-not $NoRelaunch) {
         }
     }
 
-    public static void CleanupResidualUpdateFiles()
+    public static void CleanupResidualUpdateFiles(string? customUpdatesRoot = null)
     {
         try
         {
-            if (!Directory.Exists(UpdatesRootDirectory)) return;
+            string root = customUpdatesRoot ?? UpdatesRootDirectory;
+            if (!Directory.Exists(root)) return;
 
-            foreach (var dir in Directory.GetDirectories(UpdatesRootDirectory))
+            foreach (var dir in Directory.GetDirectories(root))
             {
-                // Remove empty version staging folders left after apply_update.ps1 cleaned staged/ & .zip
-                if (!Directory.EnumerateFileSystemEntries(dir).Any())
-                {
-                    TryDeleteDirectory(dir);
-                }
+                PruneEmptyDirectoriesRecursive(dir);
             }
         }
         catch { }
+    }
+
+    private static void PruneEmptyDirectoriesRecursive(string dir)
+    {
+        foreach (var sub in Directory.GetDirectories(dir))
+        {
+            PruneEmptyDirectoriesRecursive(sub);
+        }
+
+        if (!Directory.EnumerateFileSystemEntries(dir).Any())
+        {
+            TryDeleteDirectory(dir);
+        }
     }
 
     public static string? ConsumeLastUpdateError()

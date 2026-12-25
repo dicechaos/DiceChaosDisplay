@@ -201,6 +201,131 @@ public sealed class PerformanceOptimizationTests
     }
 
     [Fact]
+    public void DynamicLighting_FlickerDoesNotReRasterizeLos_DisposeResetsCache_AndBudgetRecoversPortraitAndUpscale()
+    {
+        RunOnStaAsync(async () =>
+        {
+            // 1. Flickering lights + Dynamic LoS: 5 flicker ticks MUST NOT re-rasterize DynamicLosFogBitmap!
+            using var engine = new DynamicLightingEngine(1200, 800, maxLightmapDimension: 640);
+            var walls = new List<RuntimeWallSegment>
+            {
+                new(new Point2D(600, 0), new Point2D(600, 800), true, true, "wall")
+            };
+            var portals = new List<RuntimePortalModel>();
+            var lights = new List<RuntimeLightModel>
+            {
+                new() { Id = "torch-1", Name = "Torch", Position = new Point2D(300, 400), RangePx = 280, CastShadows = true, Flicker = true }
+            };
+            var lp = new EffectiveLightingParams("#101830", 0.35, 0.5);
+            var vision = new[] { new Point(300, 400) };
+            var t0 = new DateTime(2026, 12, 25, 0, 0, 0, DateTimeKind.Utc);
+
+            for (int tick = 0; tick < 5; tick++)
+            {
+                engine.EnsureUpdated(
+                    "1F", 0, walls, portals, lights, lp,
+                    renderDynamicLosFog: true,
+                    partyVisionPointsMapPx: vision,
+                    partyVisionRadiusPx: 400,
+                    nowUtc: t0.AddMilliseconds(tick * 250),
+                    renderLightmap: true,
+                    includeExteriorInLos: false,
+                    enableFlickerAnimation: true,
+                    flickerIntervalMs: 110);
+            }
+            Assert.Equal(1, engine.TotalLosRasterizations);
+
+            // 2. Dispose() resets portal/signature caches so reuse rebuilds cleanly instead of skipping!
+            engine.Dispose();
+            engine.EnsureUpdated(
+                "1F", 0, walls, portals, lights, lp,
+                renderDynamicLosFog: true,
+                partyVisionPointsMapPx: vision,
+                partyVisionRadiusPx: 400,
+                nowUtc: t0.AddSeconds(5),
+                renderLightmap: true,
+                includeExteriorInLos: false,
+                enableFlickerAnimation: false);
+            Assert.Equal(1, engine.LastRecomputedLightCount);
+            Assert.Equal(2, engine.TotalLosRasterizations);
+
+            // 3. Portrait .dcvtt map: ApplyPerformanceBudget shrinks Balanced->Eco AND upscales Eco->Balanced!
+            string tempDir = Path.Combine(Path.GetTempPath(), $"DiceChaosPortraitBudget_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string dcvttPath = Path.Combine(tempDir, "PortraitTower.dcvtt");
+                string manifest = """
+                {
+                  "format": "dcvtt",
+                  "schemaVersion": "1.0.0",
+                  "generator": { "app": "QA", "version": "1.0.0", "exportedAt": "2026-12-25T00:00:00Z" },
+                  "id": "portrait-budget-1",
+                  "mode": "battlemap",
+                  "title": "Portrait Tower",
+                  "thumbnail": "thumb.webp",
+                  "plateMode": "separate",
+                  "imageFormat": "webp",
+                  "canvas": {
+                    "widthCells": 10, "heightCells": 20, "pixelsPerCell": 80, "pixelWidth": 800, "pixelHeight": 1600,
+                    "cellScaleValue": 5, "cellScaleUnit": "ft",
+                    "grid": { "type": "square", "baked": false, "colorHex": "#FFFFFF", "opacity": 0.2 }
+                  },
+                  "lighting": { "enabled": true, "activePresetId": "night", "ambientColorHex": "#101830", "ambientIntensity": 0.4, "shadowSoftness": 0.5, "presets": [] },
+                  "activeLevelId": "lv-1f",
+                  "levels": [
+                    {
+                      "id": "lv-1f", "order": 0, "shortCode": "1F", "name": "Ground", "kind": "ground",
+                      "elevationFt": 0, "elevationTopFt": 12, "isTransparent": false, "defaultVisible": true,
+                      "images": { "player": "floors/1f.webp" },
+                      "vtt": { "walls": [], "portals": [], "lights": [] }
+                    }
+                  ]
+                }
+                """;
+                byte[] plateBytes;
+                using (var bmp = new SKBitmap(800, 1600))
+                using (var c = new SKCanvas(bmp))
+                {
+                    c.Clear(SKColors.DarkSlateGray);
+                    using var img = SKImage.FromBitmap(bmp);
+                    using var enc = img.Encode(SKEncodedImageFormat.Webp, 80);
+                    plateBytes = enc.ToArray();
+                }
+                using (var zip = System.IO.Compression.ZipFile.Open(dcvttPath, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    using (var w = new StreamWriter(zip.CreateEntry("manifest.json").Open())) w.Write(manifest);
+                    foreach (string name in new[] { "thumb.webp", "floors/1f.webp" })
+                    {
+                        using var s = zip.CreateEntry(name, System.IO.Compression.CompressionLevel.NoCompression).Open();
+                        s.Write(plateBytes, 0, plateBytes.Length);
+                    }
+                }
+
+                using var vm = new MainViewModel();
+                vm.SetPerformanceMode(PerformanceMode.Balanced, persist: false);
+                await vm.AddScenesFromFilesAsync([dcvttPath]);
+                var scene = vm.StagedScene!;
+                scene.IsDynamicLightingEnabled = true;
+
+                Assert.Equal(1024, scene.DmActiveFloor!.LightingEngine!.LightmapHeight);
+
+                // Balanced -> Eco MUST shrink portrait map (long edge Height 1024 -> 640)!
+                vm.SetPerformanceMode(PerformanceMode.LowPowerEco, persist: false);
+                Assert.Equal(640, scene.DmActiveFloor.LightingEngine!.LightmapHeight);
+
+                // Eco -> Balanced MUST recover back to 1024!
+                vm.SetPerformanceMode(PerformanceMode.Balanced, persist: false);
+                Assert.Equal(1024, scene.DmActiveFloor.LightingEngine!.LightmapHeight);
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        });
+    }
+
+    [Fact]
     public void DcvttRealFixture_BerlinFunicular_EcoLruEviction_TransparentCulling_AndLocalizedDoorRaycast_IfPresent()
     {
         string? fixturePath = FindBerlinFixturePath();

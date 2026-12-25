@@ -323,7 +323,7 @@ public sealed class GitHubUpdateTests
             using var svc = new GitHubUpdateService(handler);
 
             using var vm = new MainViewModel();
-            vm.IncludePrereleaseUpdates = true;
+            vm.SetIncludePrereleaseUpdates(true, persist: false);
 
             await vm.CheckForUpdatesBackgroundAsync(
                 ignoreThrottle: true,
@@ -348,6 +348,79 @@ public sealed class GitHubUpdateTests
                 currentVersionOverride: new AppSemVer(1, 0, 0));
             Assert.False(vm.HasAvailableUpdate);
         });
+    }
+
+    [Fact]
+    public async Task GitHubUpdateService_Hardening_FailClosedSha256_Utf8Bom_DeElevatedScript_AndRecursiveCleanup()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"DiceChaosUpdateHarden_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            byte[] validZip = CreateZipBytes(new Dictionary<string, string>
+            {
+                ["DiceChaosDisplay.exe"] = "PAYLOAD"
+            });
+            string validSha = Convert.ToHexString(SHA256.HashData(validZip)).ToLowerInvariant();
+            string zipUrl = "https://github.com/dicechaos/DiceChaosDisplay/releases/download/v1.2.0/DiceChaosDisplay-v1.2.0-win-x64.zip";
+
+            // 1. UTF-8 BOM on line 1 of SHA256SUMS.txt MUST still parse cleanly!
+            string bomChecksums = $"\uFEFF{validSha}  DiceChaosDisplay-v1.2.0-win-x64.zip\r\n";
+            Assert.Equal(validSha, GitHubUpdateService.ParseExpectedSha256(bomChecksums, "DiceChaosDisplay-v1.2.0-win-x64.zip"));
+
+            // 2. Fail-closed SHA-256: missing digest AND missing/empty SHA256SUMS.txt MUST reject and clean up ZIP!
+            using var noShaHandler = new MockHttpHandler(_ =>
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(validZip) });
+            using var noShaSvc = new GitHubUpdateService(noShaHandler);
+            var releaseNoSha = new GitHubReleaseInfo(
+                "v1.2.0", new AppSemVer(1, 2, 0), "v1.2.0", "Notes", GitHubUpdateService.ReleasesPageUrl,
+                false, DateTimeOffset.UtcNow, "DiceChaosDisplay-v1.2.0-win-x64.zip", zipUrl, validZip.Length, null, null);
+
+            string failRoot = Path.Combine(tempRoot, "no_sha");
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                noShaSvc.DownloadAndStageUpdateAsync(releaseNoSha, customUpdatesRoot: failRoot));
+            Assert.False(File.Exists(Path.Combine(failRoot, "v1.2.0", "DiceChaosDisplay-v1.2.0-win-x64.zip")));
+
+            // 3. Checksum redirect to untrusted host MUST be blocked!
+            string sumUrl = "https://github.com/dicechaos/DiceChaosDisplay/releases/download/v1.2.0/SHA256SUMS.txt";
+            using var evilRedirectHandler = new MockHttpHandler(req =>
+            {
+                if (req.RequestUri!.ToString() == sumUrl)
+                {
+                    var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(bomChecksums) };
+                    resp.RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://evil.example.com/SHA256SUMS.txt");
+                    return resp;
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(validZip) };
+            });
+            using var evilSvc = new GitHubUpdateService(evilRedirectHandler);
+            var releaseWithSum = releaseNoSha with { ChecksumsAssetUrl = sumUrl };
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                evilSvc.DownloadAndStageUpdateAsync(releaseWithSum, customUpdatesRoot: Path.Combine(tempRoot, "evil_redir")));
+
+            // 4. apply_update.ps1 includes de-elevated relaunch ($RelaunchUnelevated -> explorer.exe) & wrapped staged cleanup
+            string scriptPath = GitHubUpdateService.WriteApplyUpdateScript(Path.Combine(tempRoot, "script_out"));
+            string scriptBody = File.ReadAllText(scriptPath);
+            Assert.Contains("$RelaunchUnelevated", scriptBody);
+            Assert.Contains("explorer.exe", scriptBody);
+            Assert.Contains("-ieq 'staged'", scriptBody);
+
+            // 5. CleanupResidualUpdateFiles recursively prunes nested empty <tag>\staged\ while keeping non-empty dirs
+            string cleanupRoot = Path.Combine(tempRoot, "cleanup_root");
+            string emptyNested = Path.Combine(cleanupRoot, "v1.2.0", "staged");
+            string keepDir = Path.Combine(cleanupRoot, "v1.3.0");
+            Directory.CreateDirectory(emptyNested);
+            Directory.CreateDirectory(keepDir);
+            File.WriteAllText(Path.Combine(keepDir, "keep.txt"), "ok");
+
+            GitHubUpdateService.CleanupResidualUpdateFiles(cleanupRoot);
+            Assert.False(Directory.Exists(Path.Combine(cleanupRoot, "v1.2.0")));
+            Assert.True(File.Exists(Path.Combine(keepDir, "keep.txt")));
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
     }
 
     private static byte[] CreateZipBytes(Dictionary<string, string> entries)

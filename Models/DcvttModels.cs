@@ -433,6 +433,9 @@ public sealed class DcvttSubMapPin
     [JsonPropertyName("levelId")]
     public string? LevelId { get; set; }
 
+    [JsonPropertyName("dmOnly")]
+    public bool DmOnly { get; set; }
+
     [JsonPropertyName("notes")]
     public string? Notes { get; set; }
 
@@ -531,6 +534,7 @@ public sealed class DcvttFloorStatePersistence
     public bool? IncludeExteriorInLos { get; set; }
     public Dictionary<string, bool> PortalClosedStates { get; set; } = new();
     public Dictionary<string, bool> PortalLockedStates { get; set; } = new();
+    public Dictionary<string, bool> PortalBlocksLightStates { get; set; } = new();
 }
 
 #endregion

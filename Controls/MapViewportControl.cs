@@ -91,6 +91,8 @@ public sealed class MapViewportControl : FrameworkElement
     private Point _fogBoxStartMapPt;
     private Point _fogBoxCurrentMapPt;
 
+    private bool _isDraggingRuler;
+
     private readonly List<Point2D> _polygonDraftPoints = new();
 
     private PencilStrokeModel? _activePencilStroke;
@@ -123,6 +125,7 @@ public sealed class MapViewportControl : FrameworkElement
 
     // Low-end CPU/GPU caches (per viewport instance, zero cross-frame churn)
     private readonly GridGeometryCache _gridCache = new();
+    private Guid _cachedWallSceneId;
     private string? _cachedWallFloorId;
     private int _cachedWallCount = -1;
     private StreamGeometry? _cachedStdWallGeom;
@@ -138,6 +141,7 @@ public sealed class MapViewportControl : FrameworkElement
     private readonly List<(Rect MapHitRect, FogRoomRegion Room)> _roomBadgeHits = new();
     private readonly List<(Rect MapHitRect, RuntimePortalModel Portal)> _portalHits = new();
     private readonly List<(Rect MapHitRect, DcvttSubMapPin Pin)> _subMapPinHits = new();
+    private MainViewModel? _subscribedVm;
 
     public MapViewportControl()
     {
@@ -161,34 +165,78 @@ public sealed class MapViewportControl : FrameworkElement
         _interactiveRepaintTimer.Tick += OnInteractiveRepaintTimerTick;
 
         SizeChanged += OnViewportSizeChanged;
+        Loaded += (_, _) =>
+        {
+            if (ViewModel is { } vm)
+            {
+                SubscribeToViewModel(vm);
+            }
+            PushSizeToViewModel();
+        };
         Unloaded += (_, _) =>
         {
+            UnsubscribeFromViewModel();
             SetAnimationLoop(false);
             _interactiveRepaintTimer.Stop();
             _longPressTimer.Stop();
             _touchProcessor.Reset();
             _glyphTextCache.Clear();
+            _cachedStdWallGeom = null;
+            _cachedCaveWallGeom = null;
+            _cachedWallSceneId = Guid.Empty;
+            _cachedWallFloorId = null;
+            _cachedWallCount = -1;
         };
+    }
+
+    public void DetachViewModel()
+    {
+        UnsubscribeFromViewModel();
+        SetAnimationLoop(false);
+        _interactiveRepaintTimer.Stop();
+        _longPressTimer.Stop();
+        _touchProcessor.Reset();
+        _glyphTextCache.Clear();
+        _cachedStdWallGeom = null;
+        _cachedCaveWallGeom = null;
+        _cachedWallSceneId = Guid.Empty;
+        _cachedWallFloorId = null;
+        _cachedWallCount = -1;
+        ClearValue(ViewModelProperty);
+    }
+
+    private void SubscribeToViewModel(MainViewModel vm)
+    {
+        if (ReferenceEquals(_subscribedVm, vm)) return;
+        UnsubscribeFromViewModel();
+
+        _subscribedVm = vm;
+        vm.ViewportRepaintRequested += OnRepaintRequested;
+        vm.RequestFitDmCamera += OnRequestFitDmCamera;
+        vm.RequestFinishPolygonDraft += OnRequestFinishPolygonDraft;
+        vm.RequestUndoPolygonDraftPoint += OnRequestUndoPolygonDraftPoint;
+        vm.RequestCancelPolygonDraft += OnRequestCancelPolygonDraft;
+    }
+
+    private void UnsubscribeFromViewModel()
+    {
+        if (_subscribedVm is not { } oldVm) return;
+
+        oldVm.ViewportRepaintRequested -= OnRepaintRequested;
+        oldVm.RequestFitDmCamera -= OnRequestFitDmCamera;
+        oldVm.RequestFinishPolygonDraft -= OnRequestFinishPolygonDraft;
+        oldVm.RequestUndoPolygonDraftPoint -= OnRequestUndoPolygonDraftPoint;
+        oldVm.RequestCancelPolygonDraft -= OnRequestCancelPolygonDraft;
+        _subscribedVm = null;
     }
 
     private static void OnViewModelChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var ctrl = (MapViewportControl)d;
-        if (e.OldValue is MainViewModel oldVm)
-        {
-            oldVm.ViewportRepaintRequested -= ctrl.OnRepaintRequested;
-            oldVm.RequestFitDmCamera -= ctrl.OnRequestFitDmCamera;
-            oldVm.RequestFinishPolygonDraft -= ctrl.OnRequestFinishPolygonDraft;
-            oldVm.RequestUndoPolygonDraftPoint -= ctrl.OnRequestUndoPolygonDraftPoint;
-            oldVm.RequestCancelPolygonDraft -= ctrl.OnRequestCancelPolygonDraft;
-        }
+        ctrl.UnsubscribeFromViewModel();
         if (e.NewValue is MainViewModel newVm)
         {
-            newVm.ViewportRepaintRequested += ctrl.OnRepaintRequested;
-            newVm.RequestFitDmCamera += ctrl.OnRequestFitDmCamera;
-            newVm.RequestFinishPolygonDraft += ctrl.OnRequestFinishPolygonDraft;
-            newVm.RequestUndoPolygonDraftPoint += ctrl.OnRequestUndoPolygonDraftPoint;
-            newVm.RequestCancelPolygonDraft += ctrl.OnRequestCancelPolygonDraft;
+            ctrl.SubscribeToViewModel(newVm);
             ctrl.PushSizeToViewModel();
         }
     }
@@ -692,14 +740,14 @@ public sealed class MapViewportControl : FrameworkElement
             TacticalOverlayRenderer.DrawScreenScaledPill(dc, pt, label, pc, invZoom, pixelsPerDip);
         }
 
-        // In World mode, draw only non-dmOnly subMapPins cleanly
+        // In World mode, draw only non-dmOnly subMapPins belonging to the active TV floor
         if (scene.IsWorldMode && scene.DcvttManifest?.Canvas is { } canvas)
         {
             double scaleX = scene.PixelWidth / Math.Max(0.0001, canvas.WidthCells);
             double scaleY = scene.PixelHeight / Math.Max(0.0001, canvas.HeightCells);
             var whitePen = new Pen(Brushes.White, 1.5 * invZoom);
             whitePen.Freeze();
-            foreach (var sp in scene.WorldSubMapPins)
+            foreach (var sp in scene.GetWorldSubMapPinsForView(isDmView: false))
             {
                 Color sc = GridRenderer.ParseColorOrDefault(sp.ColorHex, Color.FromRgb(0, 229, 255));
                 var fill = new SolidColorBrush(Color.FromArgb(190, sc.R, sc.G, sc.B));
@@ -761,7 +809,7 @@ public sealed class MapViewportControl : FrameworkElement
         {
             if (vm.ShowUvttWallGuides && dmFloor.Walls.Count > 0)
             {
-                if (_cachedWallFloorId != dmFloor.Id || _cachedWallCount != dmFloor.Walls.Count)
+                if (_cachedWallSceneId != scene.Id || _cachedWallFloorId != dmFloor.Id || _cachedWallCount != dmFloor.Walls.Count)
                 {
                     var wallGeom = new StreamGeometry();
                     var caveGeom = new StreamGeometry();
@@ -781,6 +829,7 @@ public sealed class MapViewportControl : FrameworkElement
                     wallGeom.Freeze();
                     caveGeom.Freeze();
 
+                    _cachedWallSceneId = scene.Id;
                     _cachedWallFloorId = dmFloor.Id;
                     _cachedWallCount = dmFloor.Walls.Count;
                     _cachedStdWallGeom = hasStdWall ? wallGeom : null;
@@ -959,9 +1008,8 @@ public sealed class MapViewportControl : FrameworkElement
         {
             double scaleX = scene.PixelWidth / Math.Max(0.0001, wCanvas.WidthCells);
             double scaleY = scene.PixelHeight / Math.Max(0.0001, wCanvas.HeightCells);
-            foreach (var sp in scene.WorldSubMapPins)
+            foreach (var sp in scene.GetWorldSubMapPinsForView(isDmView: true))
             {
-                if (!string.IsNullOrEmpty(sp.LevelId) && scene.DmActiveFloor?.Id != sp.LevelId) continue;
                 Point pt = new(sp.X * scaleX, sp.Y * scaleY);
                 Color sc = GridRenderer.ParseColorOrDefault(sp.ColorHex, Color.FromRgb(0, 229, 255));
                 Rect hitRect = TacticalOverlayRenderer.DrawScreenScaledPill(dc, pt, $"📍 {sp.Label}", sc, invZoom, pixelsPerDip);
@@ -1313,49 +1361,12 @@ public sealed class MapViewportControl : FrameworkElement
         var byOrigin = HitTestAoeOrigin(scene, mapPt, invZoom);
         if (byOrigin is not null) return byOrigin;
 
-        // Otherwise check top-most AoE body
+        // Otherwise check top-most AoE body (using the exact renderer geometry helper)
         for (int i = scene.AoeTemplates.Count - 1; i >= 0; i--)
         {
             var aoe = scene.AoeTemplates[i];
-            Point origin = new(aoe.OriginX, aoe.OriginY);
-            double sizePx = aoe.SizeFeet * pxPerFoot;
-            Vector v = mapPt - origin;
-
-            switch (aoe.Shape)
-            {
-                case AoeShape.Sphere:
-                    if (v.Length <= sizePx) return aoe;
-                    break;
-                case AoeShape.Cube:
-                {
-                    double rad = -aoe.DirectionDegrees * Math.PI / 180.0;
-                    double lx = v.X * Math.Cos(rad) - v.Y * Math.Sin(rad);
-                    double ly = v.X * Math.Sin(rad) + v.Y * Math.Cos(rad);
-                    if (Math.Abs(lx) <= sizePx * 0.5 && Math.Abs(ly) <= sizePx * 0.5) return aoe;
-                    break;
-                }
-                case AoeShape.Cone:
-                {
-                    if (v.Length <= sizePx && v.Length > 0.1)
-                    {
-                        double rad = aoe.DirectionDegrees * Math.PI / 180.0;
-                        Vector dir = new(Math.Cos(rad), Math.Sin(rad));
-                        double dot = (v.X * dir.X + v.Y * dir.Y) / v.Length;
-                        // cos(atan(0.5)) = 1 / sqrt(1.25) ~= 0.8944
-                        if (dot >= 0.89) return aoe;
-                    }
-                    break;
-                }
-                case AoeShape.Line:
-                {
-                    double rad = -aoe.DirectionDegrees * Math.PI / 180.0;
-                    double lx = v.X * Math.Cos(rad) - v.Y * Math.Sin(rad);
-                    double ly = v.X * Math.Sin(rad) + v.Y * Math.Cos(rad);
-                    double halfW = Math.Max(5.0, aoe.WidthFeet * pxPerFoot) * 0.5;
-                    if (lx >= 0 && lx <= sizePx && Math.Abs(ly) <= halfW) return aoe;
-                    break;
-                }
-            }
+            if (TacticalOverlayRenderer.IsPointInAoe(aoe, mapPt, pxPerFoot))
+                return aoe;
         }
         return null;
     }
@@ -1531,6 +1542,13 @@ public sealed class MapViewportControl : FrameworkElement
         {
             _isDraggingFogBox = false;
             ReleaseMouseCapture();
+        }
+
+        if (_isDraggingRuler)
+        {
+            _isDraggingRuler = false;
+            ReleaseMouseCapture();
+            if (rollbackUndo) vm.IsRulerActive = false;
         }
 
         if (_activePencilStroke is not null)
@@ -1826,6 +1844,7 @@ public sealed class MapViewportControl : FrameworkElement
                     ViewModel.RulerStartMapPt = mapPt;
                     ViewModel.RulerEndMapPt = mapPt;
                     ViewModel.IsRulerActive = true;
+                    _isDraggingRuler = true;
                     CaptureMouse();
                     e.Handled = true;
                 }
@@ -2179,7 +2198,7 @@ public sealed class MapViewportControl : FrameworkElement
             return;
         }
 
-        if (ViewModel.IsRulerActive && e.LeftButton == MouseButtonState.Pressed)
+        if (_isDraggingRuler && ViewModel.IsRulerActive && e.LeftButton == MouseButtonState.Pressed)
         {
             ViewModel.RulerEndMapPt = mapPt;
             return;
@@ -2324,6 +2343,19 @@ public sealed class MapViewportControl : FrameworkElement
             ViewModel.AddPencilStrokeWithHistory(finished);
         }
 
+        if (_isDraggingRuler && e.ChangedButton == MouseButton.Left)
+        {
+            _isDraggingRuler = false;
+            ReleaseMouseCapture();
+            // A single click without dragging clears a pinned ruler cleanly; dragging leaves it pinned until next click or Esc
+            if ((ViewModel.RulerEndMapPt - ViewModel.RulerStartMapPt).Length < 2.0)
+            {
+                ViewModel.IsRulerActive = false;
+            }
+            InvalidateVisual();
+            e.Handled = true;
+        }
+
         if (_draggingToken is { } movedTok)
         {
             _draggingToken = null;
@@ -2387,6 +2419,71 @@ public sealed class MapViewportControl : FrameworkElement
             _isNewPlacementDrag = false;
             ReleaseMouseCapture();
         }
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        if (!IsDmView) return;
+
+        bool changed = false;
+
+        if (_isMiddlePanning || _isCtrlMiddlePanningTv || _isLeftCanvasPanning || _isDraggingTvFrame)
+        {
+            _isMiddlePanning = false;
+            _isCtrlMiddlePanningTv = false;
+            _isLeftCanvasPanning = false;
+            _isDraggingTvFrame = false;
+            Cursor = Cursors.Arrow;
+            changed = true;
+        }
+
+        if (_isPaintingFogBrush)
+        {
+            _isPaintingFogBrush = false;
+            ViewModel?.StagedScene?.FogEngine?.EndBrushStroke();
+            ViewModel?.RefreshTvVisibilityBannerState();
+            changed = true;
+        }
+
+        if (_isDraggingFogBox)
+        {
+            _isDraggingFogBox = false;
+            changed = true;
+        }
+
+        if (_isDraggingRuler)
+        {
+            _isDraggingRuler = false;
+            changed = true;
+        }
+
+        if (_align3x3DragMode != 0)
+        {
+            _align3x3DragMode = 0;
+            changed = true;
+        }
+
+        if (_activePencilStroke is not null)
+        {
+            var finished = _activePencilStroke;
+            _activePencilStroke = null;
+            if (finished.Points.Count > 1)
+                ViewModel?.AddPencilStrokeWithHistory(finished);
+            changed = true;
+        }
+
+        if (_draggingToken is not null || _draggingAoeOrigin is not null || _rotatingAoe is not null || _draggingPin is not null)
+        {
+            _draggingToken = null;
+            _draggingAoeOrigin = null;
+            _rotatingAoe = null;
+            _draggingPin = null;
+            _isNewPlacementDrag = false;
+            changed = true;
+        }
+
+        if (changed) InvalidateVisual();
     }
 
     protected override void OnMouseLeave(MouseEventArgs e)

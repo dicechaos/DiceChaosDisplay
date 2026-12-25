@@ -13,6 +13,7 @@ using Xunit.Abstractions;
 
 namespace DiceChaosDisplay.Tests;
 
+[Collection("WpfUi")]
 public sealed class DcvttIntegrationTests
 {
     private readonly ITestOutputHelper _output;
@@ -364,8 +365,8 @@ public sealed class DcvttIntegrationTests
                     await scene.SelectFloorAsync(b1.Id);
                     scene.FogEngine!.ApplyRectangle(new Rect(100, 100, 200, 200), FogPaintOperation.Reveal);
 
-                    // Save .dicechaos campaign
-                    await vm.SaveCampaignAsync(campaignPath);
+                    // Save .dicechaos campaign (without polluting real user recent-files list)
+                    await vm.SaveCampaignAsync(campaignPath, recordRecent: false);
 
                     // Verify World Atlas scene: dmOnly label filtering + overland distance/travel ruler
                     await vm.AddScenesFromFilesAsync([worldPath]);
@@ -385,7 +386,7 @@ public sealed class DcvttIntegrationTests
                 // Reload .dicechaos campaign and verify per-floor fog + door states persisted!
                 using (var vm2 = new MainViewModel())
                 {
-                    await vm2.LoadCampaignAsync(campaignPath);
+                    await vm2.LoadCampaignAsync(campaignPath, recordRecent: false);
                     var reloaded = vm2.Scenes[0];
                     await reloaded.EnsureHydratedAsync();
 
@@ -397,6 +398,185 @@ public sealed class DcvttIntegrationTests
                     await reloaded.SelectFloorAsync(floor1.Id);
                     Assert.Equal(255, floor1.FogEngine!.SampleAlphaAtMapPoint(200, 200)); // 1F remained unrevealed!
                 }
+            }
+            finally
+            {
+                CleanupDir(tempDir);
+            }
+        });
+    }
+
+    [Fact]
+    public void WorldAtlasSubMapPins_StrictFloorAndDmOnlyIsolation_NeverLeaksAcrossRealmsOnPlayerTv()
+    {
+        RunOnStaAsync(async () =>
+        {
+            string tempDir = CreateTempDir();
+            try
+            {
+                string path = Path.Combine(tempDir, "MultiRealm_WorldAtlas.dcvtt");
+                string json = """
+                {
+                  "format": "dcvtt",
+                  "schemaVersion": "1.0.0",
+                  "generator": { "app": "DiceChaosCompass", "version": "1.0.0", "exportedAt": "2026-01-01T00:00:00Z" },
+                  "id": "synth-world-multi-01",
+                  "mode": "world",
+                  "title": "Dual Realm Atlas",
+                  "thumbnail": "thumb.webp",
+                  "plateMode": "separate",
+                  "imageFormat": "webp",
+                  "canvas": {
+                    "widthCells": 20, "heightCells": 10, "pixelWidth": 2000, "pixelHeight": 1000,
+                    "pixelsPerCell": 100, "cellScaleValue": 6, "cellScaleUnit": "miles",
+                    "grid": { "baked": true, "type": "hex_pointy", "colorHex": "#000000", "opacity": 0.2 }
+                  },
+                  "lighting": { "enabled": false, "activePresetId": "", "ambientColorHex": "#FFFFFF", "ambientIntensity": 1.0, "shadowSoftness": 0.5, "presets": [] },
+                  "activeLevelId": "realm-1",
+                  "levels": [
+                    {
+                      "id": "realm-1", "order": 0, "shortCode": "OVER", "name": "Overworld", "kind": "ground",
+                      "elevationFt": 0, "elevationTopFt": 12, "isTransparent": false, "defaultVisible": true,
+                      "images": { "player": "floors/01_OVER.webp" }
+                    },
+                    {
+                      "id": "realm-2", "order": 1, "shortCode": "UNDER", "name": "Underdark", "kind": "underground",
+                      "elevationFt": -500, "elevationTopFt": 0, "isTransparent": false, "defaultVisible": true,
+                      "images": { "player": "floors/02_UNDER.webp" }
+                    }
+                  ],
+                  "world": {
+                    "themeId": "antique_parchment",
+                    "scaleBar": { "unit": "miles", "milesPerCell": 6 },
+                    "travelMode": "walk",
+                    "subMapPins": [
+                      { "id": "sp-r1-pub", "label": "Silverhaven", "x": 5, "y": 5, "targetKind": "battlemap", "colorHex": "#00E5FF", "levelId": "realm-1", "dmOnly": false },
+                      { "id": "sp-r1-dm", "label": "Secret Cult Lair", "x": 8, "y": 5, "targetKind": "battlemap", "colorHex": "#FF4757", "levelId": "realm-1", "dmOnly": true },
+                      { "id": "sp-r2-pub", "label": "Menzoberranzan Gate", "x": 12, "y": 6, "targetKind": "battlemap", "colorHex": "#9B5DE5", "levelId": "realm-2", "dmOnly": false },
+                      { "id": "sp-global", "label": "World Anchor", "x": 10, "y": 2, "targetKind": "battlemap", "colorHex": "#FFD166" }
+                    ],
+                    "labels": []
+                  }
+                }
+                """;
+
+                WriteRawDcvttZip(path, json, new Dictionary<string, byte[]>
+                {
+                    ["thumb.webp"] = EncodeSolidWebp(256, 128, new SKColor(60, 50, 35, 255)),
+                    ["floors/01_OVER.webp"] = EncodeSolidWebp(2000, 1000, new SKColor(210, 195, 160, 255)),
+                    ["floors/02_UNDER.webp"] = EncodeSolidWebp(2000, 1000, new SKColor(40, 35, 65, 255))
+                });
+
+                using var vm = new MainViewModel();
+                await vm.AddScenesFromFilesAsync([path]);
+                var scene = vm.StagedScene!;
+                Assert.True(scene.IsWorldMode);
+
+                // On realm-1: DM sees realm-1 public, realm-1 dmOnly, and global pins (never realm-2)
+                var dmRealm1 = scene.GetWorldSubMapPinsForView(isDmView: true).Select(p => p.Id).ToArray();
+                Assert.Equal(["sp-r1-pub", "sp-r1-dm", "sp-global"], dmRealm1);
+
+                // Player TV on realm-1 MUST hide BOTH sp-r1-dm AND sp-r2-pub!
+                var tvRealm1 = scene.GetWorldSubMapPinsForView(isDmView: false).Select(p => p.Id).ToArray();
+                Assert.Equal(["sp-r1-pub", "sp-global"], tvRealm1);
+
+                // Decouple TV floor and peek at realm-2 on DM: TV remains strictly isolated on realm-1
+                scene.SyncTvFloor = false;
+                var realm2 = scene.Floors.Single(f => f.Id == "realm-2");
+                await vm.SelectDcvttFloorAsync(realm2);
+
+                var dmRealm2 = scene.GetWorldSubMapPinsForView(isDmView: true).Select(p => p.Id).ToArray();
+                Assert.Equal(["sp-r2-pub", "sp-global"], dmRealm2);
+
+                var tvStillRealm1 = scene.GetWorldSubMapPinsForView(isDmView: false).Select(p => p.Id).ToArray();
+                Assert.Equal(["sp-r1-pub", "sp-global"], tvStillRealm1);
+
+                // Smoke-render Player TV viewport to verify DrawPlayerSafeDcvttOverlays executes cleanly
+                var tvViewport = new DiceChaosDisplay.Controls.MapViewportControl
+                {
+                    ViewModel = vm,
+                    IsDmView = false,
+                    Width = 640,
+                    Height = 360
+                };
+                tvViewport.Measure(new Size(640, 360));
+                tvViewport.Arrange(new Rect(0, 0, 640, 360));
+                var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(640, 360, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                rtb.Render(tvViewport);
+                tvViewport.DetachViewModel();
+            }
+            finally
+            {
+                CleanupDir(tempDir);
+            }
+        });
+    }
+
+    [Fact]
+    public void MediumHardening_FogUndoCapSync_ToggleRoomOverridesLos_PinWikiLinksAndDirtyTracking()
+    {
+        RunOnStaAsync(async () =>
+        {
+            string tempDir = CreateTempDir();
+            try
+            {
+                string dcvttPath = CreateSyntheticMultiFloorDcvtt(tempDir);
+                using var vm = new MainViewModel();
+                await vm.AddScenesFromFilesAsync([dcvttPath]);
+                var scene = vm.StagedScene!;
+                var fog = scene.FogEngine!;
+
+                // 1. Fog Undo Cap Sync: 30 fog edits (> MaxUndoSteps = 25) MUST stay 1:1 synced with FogEngine
+                for (int i = 0; i < 30; i++)
+                {
+                    fog.ApplyRectangle(new Rect(10 + i * 20, 10, 16, 16), FogPaintOperation.Reveal);
+                    scene.RecordFogHistoryStep($"Rect {i}");
+                }
+                int undone = 0;
+                while (scene.CanUndo)
+                {
+                    Assert.True(scene.Undo());
+                    undone++;
+                }
+                Assert.Equal(FogEngine.MaxUndoSteps, undone);
+
+                // 2. ToggleRoomReveal MUST override UseDynamicLosFog and restore it on Undo
+                var room = new FogRoomRegion
+                {
+                    Name = "Vault",
+                    Points = [new(100, 100), new(300, 100), new(300, 300), new(100, 300)],
+                    IsRevealed = false
+                };
+                scene.Rooms.Add(room);
+                scene.UseDynamicLosFog = true;
+                scene.ToggleRoomReveal(room);
+                Assert.False(scene.UseDynamicLosFog);
+                Assert.True(room.IsRevealed);
+
+                vm.Undo();
+                Assert.True(scene.UseDynamicLosFog);
+                Assert.False(room.IsRevealed);
+
+                // 3. Pin Wiki-Links live update on both .dcvtt pins AND newly placed pins + dirty tracking
+                vm.HasUnsavedChanges = false;
+                var dcvttPin = scene.DmPins.First();
+                vm.SelectedDmPin = dcvttPin;
+                dcvttPin.Notes = "Investigate [[Funicular Engine|Main Engine]] tonight.";
+                Assert.True(vm.HasUnsavedChanges);
+                Assert.Contains(vm.SelectedPinWikiLinks, chip => chip.DisplayText == "Main Engine" && chip.Target == "Funicular Engine");
+
+                var newPin = vm.PlaceNewDmPinAt(new Point(420, 420));
+                newPin.Notes = "Leads to [[Secret Cellar]]";
+                Assert.Contains(vm.SelectedPinWikiLinks, chip => chip.Target == "Secret Cellar");
+
+                // 4. Grid & scene lighting mutations MUST mark campaign dirty
+                vm.HasUnsavedChanges = false;
+                scene.Grid.PixelsPerCell = 92.0;
+                Assert.True(vm.HasUnsavedChanges);
+
+                vm.HasUnsavedChanges = false;
+                scene.IsDynamicLightingEnabled = !scene.IsDynamicLightingEnabled;
+                Assert.True(vm.HasUnsavedChanges);
             }
             finally
             {
@@ -688,12 +868,12 @@ public sealed class DcvttIntegrationTests
                     // 6. Toggle per-floor IncludeExteriorInLos & verify campaign persistence round-trip
                     scene.DynamicLosIncludeExterior = false;
                     Assert.False(floor1.IncludeExteriorInLos);
-                    await vm.SaveCampaignAsync(campaignPath);
+                    await vm.SaveCampaignAsync(campaignPath, recordRecent: false);
                 }
 
                 using (var vm2 = new MainViewModel())
                 {
-                    await vm2.LoadCampaignAsync(campaignPath);
+                    await vm2.LoadCampaignAsync(campaignPath, recordRecent: false);
                     var reloaded = vm2.Scenes[0];
                     await reloaded.EnsureHydratedAsync();
                     var floor1 = reloaded.Floors.Single(f => f.ShortCode == "1F");
@@ -793,6 +973,94 @@ public sealed class DcvttIntegrationTests
 
             Assert.True(floor1.LightingEngine.SampleDynamicLosFogAlpha(bakeryInterior.X, bakeryInterior.Y) < 64);
             Assert.Equal(255, floor1.LightingEngine.SampleDynamicLosFogAlpha(hotelInterior.X, hotelInterior.Y));
+        });
+    }
+
+    [Fact]
+    public void LowPolish_UndoableSceneFogReset_PortalBlocksLightPersistence_AndCleanDmPinJson()
+    {
+        RunOnStaAsync(async () =>
+        {
+            string tempDir = CreateTempDir();
+            try
+            {
+                string dcvttPath = CreateSyntheticMultiFloorDcvtt(tempDir);
+                string campaignPath = Path.Combine(tempDir, "low_polish_roundtrip.dicechaos");
+
+                string portalId;
+                bool expectedBlocksLight;
+
+                using (var vm = new MainViewModel())
+                {
+                    await vm.AddScenesFromFilesAsync([dcvttPath]);
+                    var scene = vm.StagedScene!;
+                    var floor1 = scene.Floors.Single(f => f.ShortCode == "1F");
+                    await scene.SelectFloorAsync(floor1.Id);
+
+                    // 1. HideAllFogForScene must be fully undoable (restoring Fog, UseDynamicLosFog, and Room states)
+                    scene.FogEngine!.ApplyRectangle(new Rect(100, 100, 200, 200), FogPaintOperation.Reveal);
+                    var room = new FogRoomRegion { Name = "Gallery", IsRevealed = true };
+                    scene.Rooms.Add(room);
+                    scene.UseDynamicLosFog = true;
+
+                    vm.HideAllFogForScene(scene);
+                    Assert.False(scene.UseDynamicLosFog);
+                    Assert.True(scene.FogEngine.IsCompletelyHidden);
+                    Assert.False(room.IsRevealed);
+
+                    vm.Undo();
+                    Assert.True(scene.UseDynamicLosFog);
+                    Assert.Equal(0, scene.FogEngine.SampleAlphaAtMapPoint(200, 200));
+                    Assert.True(room.IsRevealed);
+
+                    vm.Redo();
+                    Assert.False(scene.UseDynamicLosFog);
+                    Assert.True(scene.FogEngine.IsCompletelyHidden);
+                    Assert.False(room.IsRevealed);
+
+                    // 2. TogglePortalBlocksLight must persist cleanly across .dicechaos save/reload
+                    var portal = floor1.Portals[0];
+                    portalId = portal.Id;
+                    expectedBlocksLight = !portal.BlocksLightWhenClosed;
+                    vm.TogglePortalBlocksLight(scene, portal);
+                    Assert.Equal(expectedBlocksLight, portal.BlocksLightWhenClosed);
+
+                    // Add a rich DM pin with ReadAloud, Tags, and WikiLinks to check [JsonIgnore] cleanliness
+                    scene.DmPins.Add(new DmPinModel
+                    {
+                        Code = "#99",
+                        Title = "Hidden Vault",
+                        ReadAloud = "You hear clockwork ticking behind [[Gear Door]].",
+                        Notes = "DC 18 Investigation.",
+                        Tags = ["trap", "secret"],
+                        LevelId = floor1.Id
+                    });
+
+                    await vm.SaveCampaignAsync(campaignPath, recordRecent: false);
+                }
+
+                // 3. Serialized .dicechaos JSON must NOT contain derived [JsonIgnore] DmPinModel properties
+                string rawJson = await File.ReadAllTextAsync(campaignPath);
+                Assert.DoesNotContain("\"HasReadAloud\"", rawJson, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("\"HasTags\"", rawJson, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("\"TagsDisplay\"", rawJson, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("\"HasWikiLinks\"", rawJson, StringComparison.OrdinalIgnoreCase);
+
+                // 4. Reload campaign and confirm BlocksLightWhenClosed override persisted
+                using (var vm2 = new MainViewModel())
+                {
+                    await vm2.LoadCampaignAsync(campaignPath, recordRecent: false);
+                    var reloaded = vm2.Scenes[0];
+                    await reloaded.EnsureHydratedAsync();
+                    var reloadedFloor1 = reloaded.Floors.Single(f => f.ShortCode == "1F");
+                    var reloadedPortal = reloadedFloor1.Portals.Single(p => p.Id == portalId);
+                    Assert.Equal(expectedBlocksLight, reloadedPortal.BlocksLightWhenClosed);
+                }
+            }
+            finally
+            {
+                CleanupDir(tempDir);
+            }
         });
     }
 

@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -109,6 +111,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private TokenMarkerModel? _selectedToken;
 
     private DmPinModel? _selectedDmPin;
+    private bool _isSuppressingDirtyTracking;
+    private bool _isUpdatingTvProfile;
+    private bool _suppressTvProfileSave;
 
     private string _statusMessage = "Ready — Drop a .dcvtt bundle, 4K/8K map, .dd2vtt/.uvtt, or MP4/WEBM battlemap onto the workspace.";
 
@@ -356,14 +361,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public string CurrentAppVersionDisplay => GitHubUpdateService.GetCurrentAppVersion().ToTagString();
 
+    public bool SuppressUserSettingsPersistence { get; set; }
+
     public bool CheckForUpdatesOnStartup
     {
         get => _checkForUpdatesOnStartup;
-        set
+        set => SetCheckForUpdatesOnStartup(value, persist: true);
+    }
+
+    public void SetCheckForUpdatesOnStartup(bool enabled, bool persist = true)
+    {
+        if (!SetProperty(ref _checkForUpdatesOnStartup, enabled, nameof(CheckForUpdatesOnStartup))) return;
+        if (persist && !SuppressUserSettingsPersistence)
         {
-            if (!SetProperty(ref _checkForUpdatesOnStartup, value)) return;
             var settings = CampaignStorageService.LoadUserSettings();
-            settings.CheckForUpdatesOnStartup = value;
+            settings.CheckForUpdatesOnStartup = enabled;
             CampaignStorageService.SaveUserSettings(settings);
         }
     }
@@ -371,11 +383,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool IncludePrereleaseUpdates
     {
         get => _includePrereleaseUpdates;
-        set
+        set => SetIncludePrereleaseUpdates(value, persist: true);
+    }
+
+    public void SetIncludePrereleaseUpdates(bool enabled, bool persist = true)
+    {
+        if (!SetProperty(ref _includePrereleaseUpdates, enabled, nameof(IncludePrereleaseUpdates))) return;
+        if (persist && !SuppressUserSettingsPersistence)
         {
-            if (!SetProperty(ref _includePrereleaseUpdates, value)) return;
             var settings = CampaignStorageService.LoadUserSettings();
-            settings.IncludePrereleaseUpdates = value;
+            settings.IncludePrereleaseUpdates = enabled;
             CampaignStorageService.SaveUserSettings(settings);
         }
     }
@@ -1165,7 +1182,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         foreach (var m in list)
             AvailableMonitors.Add(m);
 
-        SelectedTvMonitor = DisplayCalibrationService.SelectTargetTvMonitor(TvProfile.PreferredMonitorDeviceName);
+        bool prevSuppress = _suppressTvProfileSave;
+        _suppressTvProfileSave = true;
+        try
+        {
+            SelectedTvMonitor = DisplayCalibrationService.SelectTargetTvMonitor(TvProfile.PreferredMonitorDeviceName);
+        }
+        finally
+        {
+            _suppressTvProfileSave = prevSuppress;
+        }
     }
 
     #region Condition Presets
@@ -1229,14 +1255,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 var dcvtt = await DcvttImportService.InspectBundleAsync(path);
                 svm = AttachSceneViewModel(dcvtt.Scene, dcvttSummary: dcvtt);
 
-                // Automatically apply 1-inch TV calibration if user hasn't manually locked physical-ruler PPI
+                // Automatically apply 1-inch TV calibration to THIS campaign session if user hasn't locked physical-ruler PPI,
+                // without overwriting the user's saved global TV diagonal in settings.json!
                 if (dcvtt.Manifest.Canvas?.TvCalibration is { } cal && TvProfile.ManualPhysicalPpi <= 0.01)
                 {
-                    if (cal.DiagonalInches >= 10.0 && cal.DiagonalInches <= 150.0)
+                    _suppressTvProfileSave = true;
+                    try
                     {
-                        TvProfile.DiagonalInches = cal.DiagonalInches;
+                        if (cal.DiagonalInches >= 10.0 && cal.DiagonalInches <= 150.0)
+                        {
+                            TvProfile.DiagonalInches = cal.DiagonalInches;
+                        }
+                        TvProfile.SyncMode = TvSyncMode.PhysicalOneInch;
                     }
-                    TvProfile.SyncMode = TvSyncMode.PhysicalOneInch;
+                    finally
+                    {
+                        _suppressTvProfileSave = false;
+                    }
                 }
             }
             else if (mediaType == SceneMediaType.UvttBundle)
@@ -1348,28 +1383,83 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         HasUnsavedChanges = true;
     }
 
-    public void RemoveScene(SceneViewModel scene)
+    public void RemoveScene(SceneViewModel scene) => _ = RemoveSceneAsync(scene);
+
+    public async Task RemoveSceneAsync(SceneViewModel scene)
     {
         int idx = Scenes.IndexOf(scene);
         if (idx < 0) return;
 
+        bool wasLive = ReferenceEquals(_liveTvScene, scene);
+        bool wasStaged = ReferenceEquals(_stagedScene, scene);
+
+        // 1. Remove from collections first so CleanupInactiveScenes never touches the dying scene
         Scenes.RemoveAt(idx);
         _campaign.Scenes.Remove(scene.Model);
-        scene.Dispose();
         HasUnsavedChanges = true;
 
-        if (ReferenceEquals(LiveTvScene, scene))
+        // 2. Atomically detach BOTH live and staged pointers BEFORE emitting notifications/repaints or disposing
+        if (wasStaged)
         {
-            LiveTvScene = Scenes.FirstOrDefault();
+            scene.IsStaged = false;
+            scene.HistoryChanged -= OnSceneHistoryChanged;
+            scene.PropertyChanged -= OnStagedScenePropertyChanged;
+            _stagedScene = null;
+            _campaign.ActiveStagedSceneId = null;
         }
 
-        if (ReferenceEquals(StagedScene, scene))
+        if (wasLive)
         {
-            var next = Scenes.Count > 0 ? Scenes[Math.Clamp(idx, 0, Scenes.Count - 1)] : null;
-            if (next is not null)
-                _ = SelectAndStageSceneAsync(next, pushIfFirstOrAuto: false);
-            else
-                StagedScene = null;
+            scene.IsLiveOnTv = false;
+            _liveTvScene = null;
+            _campaign.ActiveTvSceneId = null;
+        }
+
+        if (wasStaged)
+        {
+            SelectedToken = null;
+            SelectedAoeTemplate = null;
+            SelectedDmPin = null;
+            OnPropertyChanged(nameof(StagedScene));
+            OnPropertyChanged(nameof(HasStagedScene));
+            OnPropertyChanged(nameof(IsAmbientTopRightVisible));
+            NotifyUndoRedoChanged();
+        }
+
+        if (wasLive)
+        {
+            OnPropertyChanged(nameof(LiveTvScene));
+            OnPropertyChanged(nameof(HasLiveTvScene));
+            if (IsPlayerWindowOpen)
+            {
+                IsTvBlackedOut = true;
+            }
+        }
+
+        if (wasStaged || wasLive)
+        {
+            OnPropertyChanged(nameof(IsStagedDifferentFromLive));
+            OnPropertyChanged(nameof(IsSceneActivelyBroadcasting));
+            OnPropertyChanged(nameof(IsSceneQueuedWhileTvOff));
+            CleanupInactiveScenes();
+            RequestViewportRepaint();
+        }
+
+        // 3. Now safe to dispose unmanaged, Skia, and LibVLC resources with zero active viewport references
+        scene.Dispose();
+
+        // 4. Hydrate and stage the neighbor scene cleanly on DM (spoiler-safe: never flashes another scene to TV)
+        if (wasStaged && Scenes.Count > 0)
+        {
+            var next = Scenes[Math.Clamp(idx, 0, Scenes.Count - 1)];
+            await SelectAndStageSceneAsync(next, pushIfFirstOrAuto: false);
+        }
+
+        if (wasLive)
+        {
+            StatusMessage = IsPlayerWindowOpen
+                ? $"Removed live scene '{scene.Name}' — Player TV blacked out until you Push a new scene."
+                : $"Removed scene '{scene.Name}'.";
         }
     }
 
@@ -1622,7 +1712,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 scene.UseDynamicLosFog = false;
                 targetFog.Redo();
                 foreach (var kv in prevRoomStates) kv.Key.IsRevealed = true;
-            });
+            },
+            targetFogEngine: targetFog);
 
         HasUnsavedChanges = true;
         NotifyUndoRedoChanged();
@@ -1630,10 +1721,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         StatusMessage = "Revealed all Fog of War on active floor.";
     }
 
-    public void HideAllFog()
+    public void HideAllFog() => HideAllFogForScene(_stagedScene);
+
+    public void HideAllFogForScene(SceneViewModel? scene)
     {
-        if (_stagedScene?.FogEngine is null) return;
-        var scene = _stagedScene;
+        if (scene?.FogEngine is null) return;
         var targetFog = scene.FogEngine;
         bool prevLos = scene.UseDynamicLosFog;
         var prevRoomStates = scene.Rooms.ToDictionary(r => r, r => r.IsRevealed);
@@ -1655,12 +1747,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 scene.UseDynamicLosFog = false;
                 targetFog.Redo();
                 foreach (var kv in prevRoomStates) kv.Key.IsRevealed = false;
-            });
+            },
+            targetFogEngine: targetFog);
 
         HasUnsavedChanges = true;
         NotifyUndoRedoChanged();
         RequestViewportRepaint();
-        StatusMessage = "Reset Fog of War to hidden on active floor.";
+        StatusMessage = ReferenceEquals(scene, _stagedScene)
+            ? "Reset Fog of War to hidden on active floor."
+            : $"Reset Fog of War to hidden on '{scene.Name}'.";
     }
 
     public void RevealExteriorFog()
@@ -1694,7 +1789,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 scene.UseDynamicLosFog = false;
                 targetFog.Redo();
-            });
+            },
+            targetFogEngine: targetFog);
 
         HasUnsavedChanges = true;
         NotifyUndoRedoChanged();
@@ -1729,7 +1825,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 scene.UseDynamicLosFog = false;
                 targetFog.Redo();
-            });
+            },
+            targetFogEngine: targetFog);
 
         HasUnsavedChanges = true;
         NotifyUndoRedoChanged();
@@ -1863,7 +1960,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             VisibleToPlayers = true
         };
 
-        token.PropertyChanged += (_, _) => { HasUnsavedChanges = true; RequestViewportRepaint(); };
         scene.Tokens.Add(token);
         scene.RecordCustomHistoryStep(
             "Add Ring/Token",
@@ -1892,7 +1988,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             Label = $"{_newAoeSizeFeet:0}ft {_newAoeShape}"
         };
 
-        aoe.PropertyChanged += (_, _) => { HasUnsavedChanges = true; RequestViewportRepaint(); };
         scene.AoeTemplates.Add(aoe);
         scene.RecordCustomHistoryStep(
             "Add Spell AoE",
@@ -1921,7 +2016,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             LevelId = scene.DmActiveFloor?.Id
         };
 
-        pin.PropertyChanged += (_, _) => { HasUnsavedChanges = true; RequestViewportRepaint(); };
         scene.DmPins.Add(pin);
         scene.RecordCustomHistoryStep(
             "Add DM Pin",
@@ -1930,7 +2024,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         SelectedDmPin = pin;
         HasUnsavedChanges = true;
-        RequestViewportRepaint();
+        RequestViewportRepaint(ViewportRepaintTarget.Dm);
         return pin;
     }
 
@@ -2041,7 +2135,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 {
                     ApplyState(next);
                     targetFog.Redo();
-                });
+                },
+                targetFogEngine: targetFog);
 
             HasUnsavedChanges = true;
             NotifyUndoRedoChanged();
@@ -2304,7 +2399,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     #region Campaign Persistence
 
-    public async Task SaveCampaignAsync(string filePath)
+    public async Task SaveCampaignAsync(string filePath, bool recordRecent = true)
     {
         foreach (var s in Scenes)
             s.PersistRuntimeStateToModel();
@@ -2314,63 +2409,77 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _campaign.ActiveTvSceneId = _liveTvScene?.Id;
 
         await CampaignStorageService.SaveCampaignAsync(_campaign, filePath);
-        CampaignStorageService.RecordRecentCampaign(filePath);
-        RefreshRecentCampaigns();
+        if (recordRecent && !SuppressUserSettingsPersistence)
+        {
+            CampaignStorageService.RecordRecentCampaign(filePath);
+            RefreshRecentCampaigns();
+        }
         CurrentCampaignFilePath = filePath;
         HasUnsavedChanges = false;
         StatusMessage = $"Saved campaign to '{Path.GetFileName(filePath)}'.";
     }
 
-    public async Task LoadCampaignAsync(string filePath)
+    public async Task LoadCampaignAsync(string filePath, bool recordRecent = true)
     {
         var loaded = await CampaignStorageService.LoadCampaignAsync(filePath);
 
-        foreach (var old in Scenes) old.Dispose();
-        Scenes.Clear();
-        Handouts.Clear();
-        DismissHandout();
-        StagedScene = null;
-        LiveTvScene = null;
-
-        _campaign = loaded;
-        _dmFogOpacity = loaded.DmFogOpacity;
-        HookTvProfileEvents();
-        RefreshMonitors();
-        ReloadStandbyArtwork();
-
-        foreach (var model in _campaign.Scenes)
+        _isSuppressingDirtyTracking = true;
+        try
         {
-            var svm = AttachSceneViewModel(model);
-            Scenes.Add(svm);
-            _ = svm.LoadThumbnailOnlyAsync();
-        }
+            foreach (var old in Scenes) old.Dispose();
+            Scenes.Clear();
+            Handouts.Clear();
+            DismissHandout();
+            StagedScene = null;
+            LiveTvScene = null;
 
-        foreach (var h in _campaign.Handouts)
-        {
-            Handouts.Add(h);
-            _ = Task.Run(() =>
+            _campaign = loaded;
+            _dmFogOpacity = loaded.DmFogOpacity;
+            HookTvProfileEvents();
+            RefreshMonitors();
+            ReloadStandbyArtwork();
+
+            foreach (var model in _campaign.Scenes)
             {
-                var thumb = MapAssetService.LoadSimpleFrozenBitmap(h.ImageFilePath, 256);
-                Application.Current?.Dispatcher.InvokeAsync(() => h.Thumbnail = thumb);
-            });
+                var svm = AttachSceneViewModel(model);
+                Scenes.Add(svm);
+                _ = svm.LoadThumbnailOnlyAsync();
+            }
+
+            foreach (var h in _campaign.Handouts)
+            {
+                Handouts.Add(h);
+                _ = Task.Run(() =>
+                {
+                    var thumb = MapAssetService.LoadSimpleFrozenBitmap(h.ImageFilePath, 256);
+                    Application.Current?.Dispatcher.InvokeAsync(() => h.Thumbnail = thumb);
+                });
+            }
+
+            var toStage = Scenes.FirstOrDefault(s => s.Id == _campaign.ActiveStagedSceneId) ?? Scenes.FirstOrDefault();
+            var toLive = Scenes.FirstOrDefault(s => s.Id == _campaign.ActiveTvSceneId) ?? toStage;
+
+            if (toLive is not null)
+            {
+                await toLive.EnsureHydratedAsync();
+                LiveTvScene = toLive;
+            }
+
+            if (toStage is not null)
+            {
+                await SelectAndStageSceneAsync(toStage, pushIfFirstOrAuto: false);
+            }
         }
-
-        var toStage = Scenes.FirstOrDefault(s => s.Id == _campaign.ActiveStagedSceneId) ?? Scenes.FirstOrDefault();
-        var toLive = Scenes.FirstOrDefault(s => s.Id == _campaign.ActiveTvSceneId) ?? toStage;
-
-        if (toLive is not null)
+        finally
         {
-            await toLive.EnsureHydratedAsync();
-            LiveTvScene = toLive;
+            _isSuppressingDirtyTracking = false;
         }
 
-        if (toStage is not null)
+        if (recordRecent && !SuppressUserSettingsPersistence)
         {
-            await SelectAndStageSceneAsync(toStage, pushIfFirstOrAuto: false);
+            CampaignStorageService.RecordRecentCampaign(filePath);
+            RefreshRecentCampaigns();
         }
-
-        CampaignStorageService.RecordRecentCampaign(filePath);
-        RefreshRecentCampaigns();
         CurrentCampaignFilePath = filePath;
         HasUnsavedChanges = false;
 
@@ -2428,14 +2537,94 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         };
         svm.ApplyPerformanceBudget(_activePerformanceBudget, EffectiveMaxPlateDimension);
         svm.VisualContentInvalidated += (_, target) => RequestViewportRepaint(target);
-        foreach (var t in svm.Tokens) t.PropertyChanged += (_, _) => RequestViewportRepaint();
-        foreach (var a in svm.AoeTemplates) a.PropertyChanged += (_, _) => RequestViewportRepaint();
-        foreach (var p in svm.DmPins) p.PropertyChanged += (_, _) =>
+
+        svm.Model.Grid.PropertyChanged += (_, _) =>
         {
-            if (ReferenceEquals(SelectedDmPin, p)) RebuildSelectedPinWikiLinks();
-            RequestViewportRepaint();
+            if (!_isSuppressingDirtyTracking && !svm.IsLoading)
+                HasUnsavedChanges = true;
         };
+
+        svm.PropertyChanged += (_, e) =>
+        {
+            if (!_isSuppressingDirtyTracking && !svm.IsLoading &&
+                e.PropertyName is nameof(SceneViewModel.Name)
+                    or nameof(SceneViewModel.ActiveLightingPreset)
+                    or nameof(SceneViewModel.UseDaylightPlate)
+                    or nameof(SceneViewModel.IsDynamicLightingEnabled)
+                    or nameof(SceneViewModel.UseDynamicLosFog)
+                    or nameof(SceneViewModel.DynamicLosIncludeExterior))
+            {
+                HasUnsavedChanges = true;
+            }
+        };
+
+        foreach (var t in svm.Tokens) HookTokenEvents(t);
+        foreach (var a in svm.AoeTemplates) HookAoeEvents(a);
+        foreach (var p in svm.DmPins) HookDmPinEvents(p);
+
+        svm.Tokens.CollectionChanged += (_, e) =>
+        {
+            if (e.OldItems is not null) foreach (TokenMarkerModel t in e.OldItems) t.PropertyChanged -= OnTokenPropertyChanged;
+            if (e.NewItems is not null) foreach (TokenMarkerModel t in e.NewItems) HookTokenEvents(t);
+        };
+        svm.AoeTemplates.CollectionChanged += (_, e) =>
+        {
+            if (e.OldItems is not null) foreach (AoeTemplateModel a in e.OldItems) a.PropertyChanged -= OnAoePropertyChanged;
+            if (e.NewItems is not null) foreach (AoeTemplateModel a in e.NewItems) HookAoeEvents(a);
+        };
+        svm.DmPins.CollectionChanged += (_, e) =>
+        {
+            if (e.OldItems is not null) foreach (DmPinModel p in e.OldItems) p.PropertyChanged -= OnDmPinPropertyChanged;
+            if (e.NewItems is not null) foreach (DmPinModel p in e.NewItems) HookDmPinEvents(p);
+        };
+
         return svm;
+    }
+
+    private void HookTokenEvents(TokenMarkerModel t)
+    {
+        t.PropertyChanged -= OnTokenPropertyChanged;
+        t.PropertyChanged += OnTokenPropertyChanged;
+    }
+
+    private void HookAoeEvents(AoeTemplateModel a)
+    {
+        a.PropertyChanged -= OnAoePropertyChanged;
+        a.PropertyChanged += OnAoePropertyChanged;
+    }
+
+    private void HookDmPinEvents(DmPinModel p)
+    {
+        p.PropertyChanged -= OnDmPinPropertyChanged;
+        p.PropertyChanged += OnDmPinPropertyChanged;
+    }
+
+    private void OnTokenPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_isSuppressingDirtyTracking) HasUnsavedChanges = true;
+        RequestViewportRepaint();
+    }
+
+    private void OnAoePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_isSuppressingDirtyTracking) HasUnsavedChanges = true;
+        RequestViewportRepaint();
+    }
+
+    private void OnDmPinPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_isSuppressingDirtyTracking) HasUnsavedChanges = true;
+        if (sender is DmPinModel pin)
+        {
+            if (ReferenceEquals(SelectedDmPin, pin))
+                RebuildSelectedPinWikiLinks();
+            bool affectsTv = pin.RevealedToPlayers || e.PropertyName == nameof(DmPinModel.RevealedToPlayers);
+            RequestViewportRepaint(affectsTv ? ViewportRepaintTarget.Both : ViewportRepaintTarget.Dm);
+        }
+        else
+        {
+            RequestViewportRepaint();
+        }
     }
 
     private void OnSceneHistoryChanged(object? sender, EventArgs e) => NotifyUndoRedoChanged();
@@ -2460,6 +2649,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         TvProfile.PropertyChanged += (_, e) =>
         {
+            if (_isUpdatingTvProfile) return;
+
             if (e.PropertyName is nameof(TvDisplayProfile.DiagonalInches)
                 or nameof(TvDisplayProfile.ManualPhysicalPpi)
                 or nameof(TvDisplayProfile.RotationAngle)
@@ -2467,12 +2658,28 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 if (e.PropertyName == nameof(TvDisplayProfile.DiagonalInches) && TvProfile.ManualPhysicalPpi > 0)
                 {
-                    TvProfile.ManualPhysicalPpi = 0;
+                    _isUpdatingTvProfile = true;
+                    try
+                    {
+                        TvProfile.ManualPhysicalPpi = 0;
+                    }
+                    finally
+                    {
+                        _isUpdatingTvProfile = false;
+                    }
                 }
+
+                var prevCam = TvCamera;
                 UpdateTvCameraSync();
-                SaveDefaultTvProfile();
+                if (!_suppressTvProfileSave)
+                {
+                    SaveDefaultTvProfile();
+                }
                 OnPropertyChanged(nameof(ComputedPhysicalPpiDisplay));
-                RequestViewportRepaint();
+                if (TvCamera == prevCam)
+                {
+                    RequestViewportRepaint();
+                }
             }
         };
     }
@@ -2485,6 +2692,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void SaveDefaultTvProfile()
     {
+        if (_suppressTvProfileSave || SuppressUserSettingsPersistence) return;
         var settings = CampaignStorageService.LoadUserSettings();
         settings.DefaultTvProfile = TvProfile;
         CampaignStorageService.SaveUserSettings(settings);

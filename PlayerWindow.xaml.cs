@@ -21,7 +21,12 @@ public partial class PlayerWindow : Window
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         ConfigureInitialChromeBeforeShow();
         SourceInitialized += OnSourceInitialized;
-        Closed += (_, _) => _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        Closed += (_, _) =>
+        {
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            TvViewport.DetachViewModel();
+            DataContext = null;
+        };
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)

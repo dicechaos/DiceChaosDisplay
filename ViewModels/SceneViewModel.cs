@@ -444,13 +444,20 @@ public sealed class SceneViewModel : ObservableObject, IDisposable
             CollectIds(TvActiveFloor);
             EvictDistantFloorPlates(protectedIds);
 
-            // Resize active floor lighting engines cleanly when switching between Balanced & Eco
+            // Resize active floor lighting engines symmetrically across portrait & landscape maps
+            // when switching Balanced <-> Eco (handles BOTH 1024->640 shrink AND 640->1024 recovery!)
+            int targetMax = Math.Clamp(budget.LightmapMaxDimension, 256, DynamicLightingEngine.MaxLightmapDimension);
+            int desiredLongEdge = Math.Min(Math.Max(PixelWidth, PixelHeight), targetMax);
             foreach (var f in Floors)
             {
-                if (f.LightingEngine is not null && f.LightingEngine.LightmapWidth > budget.LightmapMaxDimension + 2)
+                if (f.LightingEngine is not null)
                 {
-                    f.LightingEngine.Dispose();
-                    f.LightingEngine = null;
+                    int currentLongEdge = Math.Max(f.LightingEngine.LightmapWidth, f.LightingEngine.LightmapHeight);
+                    if (Math.Abs(currentLongEdge - desiredLongEdge) > 2)
+                    {
+                        f.LightingEngine.Dispose();
+                        f.LightingEngine = null;
+                    }
                 }
             }
             if (_isDynamicLightingEnabled || _useDynamicLosFog)
@@ -841,6 +848,19 @@ public sealed class SceneViewModel : ObservableObject, IDisposable
             (isDmView || !l.DmOnly));
     }
 
+    /// <summary>
+    /// Strict floor &amp; spoiler isolation for World Atlas sub-map pins:
+    /// restricts pins to the active floor for the target view, and hides DmOnly pins from Player TV.
+    /// </summary>
+    public IEnumerable<DcvttSubMapPin> GetWorldSubMapPinsForView(bool isDmView)
+    {
+        if (!IsWorldMode) return [];
+        string? activeId = GetActiveFloorForView(isDmView)?.Id;
+        return WorldSubMapPins.Where(sp =>
+            (string.IsNullOrEmpty(sp.LevelId) || string.Equals(sp.LevelId, activeId, StringComparison.Ordinal)) &&
+            (isDmView || !sp.DmOnly));
+    }
+
     private void RebuildFilteredWorldLabels()
     {
         FilteredWorldLabels.Clear();
@@ -862,16 +882,59 @@ public sealed class SceneViewModel : ObservableObject, IDisposable
 
     public void RecordFogHistoryStep(string description = "Fog Edit")
     {
-        _undoHistory.Push(new SceneHistoryEntry(IsFogStep: true, description, TargetFogEngine: FogEngine));
+        var targetFog = FogEngine;
+        _undoHistory.Push(new SceneHistoryEntry(IsFogStep: true, description, TargetFogEngine: targetFog));
+        if (targetFog is not null) TrimOverflowedFogHistory(targetFog);
         _redoHistory.Clear();
         RaiseHistoryChanged();
     }
 
-    public void RecordCustomHistoryStep(string description, Action undoAction, Action redoAction)
+    public void RecordCustomHistoryStep(string description, Action undoAction, Action redoAction, FogEngine? targetFogEngine = null)
     {
-        _undoHistory.Push(new SceneHistoryEntry(IsFogStep: false, description, undoAction, redoAction));
+        _undoHistory.Push(new SceneHistoryEntry(IsFogStep: false, description, undoAction, redoAction, TargetFogEngine: targetFogEngine));
+        if (targetFogEngine is not null) TrimOverflowedFogHistory(targetFogEngine);
         _redoHistory.Clear();
         RaiseHistoryChanged();
+    }
+
+    /// <summary>
+    /// Keeps SceneViewModel._undoHistory 1:1 synchronized with FogEngine.MaxUndoSteps (25) per FogEngine,
+    /// dropping the oldest evicted fog-backed history entry so Undo() never desyncs after >25 fog edits.
+    /// </summary>
+    private void TrimOverflowedFogHistory(FogEngine targetFog)
+    {
+        var items = _undoHistory.ToArray(); // [0] = newest (top), [^1] = oldest (bottom)
+        int fogCount = 0;
+        bool overflowed = false;
+
+        for (int i = 0; i < items.Length; i++)
+        {
+            if (ReferenceEquals(items[i].TargetFogEngine, targetFog) && ++fogCount > FogEngine.MaxUndoSteps)
+            {
+                overflowed = true;
+                break;
+            }
+        }
+
+        if (!overflowed) return;
+
+        var kept = new List<SceneHistoryEntry>(items.Length - 1);
+        fogCount = 0;
+        for (int i = 0; i < items.Length; i++)
+        {
+            if (ReferenceEquals(items[i].TargetFogEngine, targetFog))
+            {
+                if (++fogCount > FogEngine.MaxUndoSteps)
+                    continue;
+            }
+            kept.Add(items[i]);
+        }
+
+        _undoHistory.Clear();
+        for (int i = kept.Count - 1; i >= 0; i--)
+        {
+            _undoHistory.Push(kept[i]);
+        }
     }
 
     public bool Undo()
@@ -1119,10 +1182,12 @@ public sealed class SceneViewModel : ObservableObject, IDisposable
 
                 persisted.PortalClosedStates.Clear();
                 persisted.PortalLockedStates.Clear();
+                persisted.PortalBlocksLightStates.Clear();
                 foreach (var p in floor.Portals)
                 {
                     persisted.PortalClosedStates[p.Id] = p.Closed;
                     persisted.PortalLockedStates[p.Id] = p.Locked;
+                    persisted.PortalBlocksLightStates[p.Id] = p.BlocksLightWhenClosed;
                 }
             }
         }
@@ -1153,6 +1218,12 @@ public sealed class SceneViewModel : ObservableObject, IDisposable
         if (activeFog is null) return;
         bool prev = room.IsRevealed;
         bool next = !prev;
+        bool prevLos = UseDynamicLosFog;
+
+        if (UseDynamicLosFog)
+        {
+            UseDynamicLosFog = false;
+        }
         room.IsRevealed = next;
 
         activeFog.ApplyPolygon(
@@ -1161,21 +1232,21 @@ public sealed class SceneViewModel : ObservableObject, IDisposable
             softness,
             recordUndo: true);
 
-        _undoHistory.Push(new SceneHistoryEntry(
-            IsFogStep: false,
+        RecordCustomHistoryStep(
             $"Toggle {room.Name}",
-            UndoAction: () =>
+            undoAction: () =>
             {
                 room.IsRevealed = prev;
+                UseDynamicLosFog = prevLos;
                 activeFog.Undo();
             },
-            RedoAction: () =>
+            redoAction: () =>
             {
+                UseDynamicLosFog = false;
                 room.IsRevealed = next;
                 activeFog.Redo();
-            }));
-        _redoHistory.Clear();
-        RaiseHistoryChanged();
+            },
+            targetFogEngine: activeFog);
         RaiseVisualInvalidated();
     }
 

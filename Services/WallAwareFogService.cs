@@ -181,21 +181,22 @@ public static class WallAwareFogService
         }
 
         using var img = SKImage.FromBitmap(bmp);
+        using var blurFilter = featherSigma > 0.2f
+            ? SKMaskFilter.CreateBlur(SKBlurStyle.Normal, featherSigma)
+            : null;
         using var paint = new SKPaint
         {
             IsAntialias = true,
-            BlendMode = blendMode
+            BlendMode = blendMode,
+            MaskFilter = blurFilter
         };
-        if (featherSigma > 0.2f)
-        {
-            paint.MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, featherSigma);
-        }
 
         canvas.DrawImage(
             img,
             SKRect.Create(0, 0, destWidth, destHeight),
             new SKSamplingOptions(SKFilterMode.Linear),
             paint);
+        paint.MaskFilter = null;
     }
 
     private static byte[] BuildBarrierGridPooled(

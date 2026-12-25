@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows;
 using DiceChaosDisplay.Models;
 using DiceChaosDisplay.Services;
+using DiceChaosDisplay.ViewModels;
 using SkiaSharp;
 using Xunit;
 using Xunit.Abstractions;
@@ -547,6 +548,263 @@ public sealed class EngineAnd8KStressTests
                 try { File.Delete(tmpMap); } catch { }
             }
         });
+    }
+
+    [Fact]
+    public void MainViewModel_RemoveSceneAsync_DetachesBeforeDispose_EngagesBlackoutAndHydratesNext()
+    {
+        RunOnStaAsync(async () =>
+        {
+            string tmpDir = Path.Combine(Path.GetTempPath(), $"DiceChaosRemoveScene_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tmpDir);
+            string map1 = Path.Combine(tmpDir, "Arena_1.png");
+            string map2 = Path.Combine(tmpDir, "Arena_2.png");
+
+            try
+            {
+                foreach (var (file, color) in new[] { (map1, SKColors.DarkSlateBlue), (map2, SKColors.DarkOliveGreen) })
+                {
+                    using var bmp = new SKBitmap(512, 512);
+                    using (var canvas = new SKCanvas(bmp)) canvas.Clear(color);
+                    using var img = SKImage.FromBitmap(bmp);
+                    using var data = img.Encode(SKEncodedImageFormat.Png, 90);
+                    File.WriteAllBytes(file, data.ToArray());
+                }
+
+                using var vm = new MainViewModel();
+                await vm.AddScenesFromFilesAsync([map1, map2]);
+                Assert.Equal(2, vm.Scenes.Count);
+
+                var scene1 = vm.Scenes[0];
+                var scene2 = vm.Scenes[1];
+                Assert.Same(scene1, vm.StagedScene);
+                Assert.Same(scene1, vm.LiveTvScene);
+
+                // Simulate Player TV actively open & showing Scene 1
+                vm.IsPlayerWindowOpen = true;
+                vm.IsTvBlackedOut = false;
+
+                // Track that neither LiveTvScene nor StagedScene ever points to scene1 after scene1 is detached
+                bool sawRemovedSceneRepaint = false;
+                vm.ViewportRepaintRequested += (_, _) =>
+                {
+                    if (!vm.Scenes.Contains(scene1) &&
+                        (ReferenceEquals(vm.LiveTvScene, scene1) || ReferenceEquals(vm.StagedScene, scene1)))
+                    {
+                        sawRemovedSceneRepaint = true;
+                    }
+                };
+
+                await vm.RemoveSceneAsync(scene1);
+
+                Assert.False(sawRemovedSceneRepaint);
+                Assert.Single(vm.Scenes);
+                Assert.Null(vm.LiveTvScene);            // Spoiler-safe: never flashes scene2 onto players automatically!
+                Assert.True(vm.IsTvBlackedOut);         // Auto-engaged Blackout because Player TV was open
+                Assert.Same(scene2, vm.StagedScene);
+                Assert.True(scene2.IsHydrated);         // Replacement staged scene was properly hydrated!
+                Assert.NotNull(scene2.LoadedAsset);
+
+                // Removing the final scene leaves cleanly empty state
+                await vm.RemoveSceneAsync(scene2);
+                Assert.Empty(vm.Scenes);
+                Assert.Null(vm.StagedScene);
+                Assert.Null(vm.LiveTvScene);
+            }
+            finally
+            {
+                try { Directory.Delete(tmpDir, recursive: true); } catch { }
+            }
+        });
+    }
+
+    [Fact]
+    public async Task VlcFrameMailbox_ConcurrentProducerConsumer_ZeroTearing_AndVideoDisposeIsNonBlocking()
+    {
+        // 1. Concurrent producer/consumer stress test across a mid-stream resolution swap
+        var mailboxA = new VlcFrameMailbox(64, 36, 1280, 720);
+        var mailboxB = new VlcFrameMailbox(96, 48, 1920, 1080);
+        VlcFrameMailbox? current = mailboxA;
+
+        int producerDone = 0;
+        int framesVerified = 0;
+        int tornFrames = 0;
+
+        var producer = Task.Run(() =>
+        {
+            for (int frame = 1; frame <= 800; frame++)
+            {
+                if (frame == 400)
+                {
+                    Volatile.Write(ref current, mailboxB);
+                }
+
+                var mb = Volatile.Read(ref current)!;
+                byte stamp = (byte)((frame % 250) + 1);
+                byte[] writeBuf = mb.AcquireWriteBuffer();
+                Array.Fill(writeBuf, stamp);
+                mb.CommitWrittenFrame();
+            }
+            Volatile.Write(ref producerDone, 1);
+        });
+
+        var consumer = Task.Run(() =>
+        {
+            while (Volatile.Read(ref producerDone) == 0 || Volatile.Read(ref framesVerified) == 0)
+            {
+                var mb = Volatile.Read(ref current)!;
+                if (!mb.TryAcquireReadFrame(out byte[] readBuf))
+                {
+                    Thread.Yield();
+                    continue;
+                }
+
+                byte expected = readBuf[0];
+                if (expected == 0)
+                {
+                    Interlocked.Increment(ref tornFrames);
+                    continue;
+                }
+
+                bool intact = true;
+                for (int i = 1; i < readBuf.Length; i++)
+                {
+                    if (readBuf[i] != expected)
+                    {
+                        intact = false;
+                        break;
+                    }
+                }
+
+                if (!intact) Interlocked.Increment(ref tornFrames);
+                Interlocked.Increment(ref framesVerified);
+            }
+        });
+
+        await Task.WhenAll(producer, consumer).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(0, tornFrames);
+        Assert.True(framesVerified > 0);
+
+        // 2. Verify VideoMapInstance.Dispose() is idempotent and non-blocking on STA thread
+        RunOnSta(() =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var instance = new VideoMapInstance(Path.Combine(Path.GetTempPath(), "nonexistent_map.webm"));
+            instance.ConfigurePerformance(15, 1280);
+            instance.SetSuspended(true);
+            instance.Dispose();
+            instance.Dispose(); // Idempotent second dispose
+            sw.Stop();
+            Assert.True(sw.ElapsedMilliseconds < 500, $"VideoMapInstance.Dispose() took {sw.ElapsedMilliseconds} ms.");
+        });
+    }
+
+    [Fact]
+    public async Task LowPolish_ExactConeHitTest_UnifiedZoomClamp_AndAtomicCampaignStorage()
+    {
+        // 1. Exact 5e Cone hit-testing matches WPF StreamGeometry.FillContains across rotations (including outer ~13.4% arc tip!)
+        RunOnSta(() =>
+        {
+            const double pxPerFoot = 10.0;
+            foreach (double deg in new[] { 0.0, 45.0, 135.0, -90.0 })
+            {
+                var cone = new AoeTemplateModel
+                {
+                    Shape = AoeShape.Cone,
+                    OriginX = 200,
+                    OriginY = 300,
+                    SizeFeet = 30, // sizePx = 300
+                    DirectionDegrees = deg
+                };
+                double sizePx = cone.SizeFeet * pxPerFoot;
+                double rad = deg * Math.PI / 180.0;
+                Vector dir = new(Math.Cos(rad), Math.Sin(rad));
+                Vector perp = new(-dir.Y, dir.X);
+
+                // Outer arc tip (1.10 * sizePx) MUST be inside; beyond arc apex (1.15 * sizePx) MUST be outside!
+                Point arcTipInside = new Point(cone.OriginX, cone.OriginY) + dir * (sizePx * 1.10);
+                Point arcTipOutside = new Point(cone.OriginX, cone.OriginY) + dir * (sizePx * 1.15);
+                Point outsideSideLeg = new Point(cone.OriginX, cone.OriginY) + dir * (sizePx * 0.5) + perp * (sizePx * 0.35);
+
+                Assert.True(DiceChaosDisplay.Controls.TacticalOverlayRenderer.IsPointInAoe(cone, arcTipInside, pxPerFoot));
+                Assert.False(DiceChaosDisplay.Controls.TacticalOverlayRenderer.IsPointInAoe(cone, arcTipOutside, pxPerFoot));
+                Assert.False(DiceChaosDisplay.Controls.TacticalOverlayRenderer.IsPointInAoe(cone, outsideSideLeg, pxPerFoot));
+
+                // Cross-check grid of points strictly inside/outside against WPF rendered StreamGeometry
+                var wpfGeom = DiceChaosDisplay.Controls.TacticalOverlayRenderer.BuildConeGeometry(
+                    new Point(cone.OriginX, cone.OriginY), sizePx, deg);
+                double arcCenterX = (1.0 - Math.Sqrt(3.0) * 0.5) * sizePx;
+                for (double lx = -60; lx <= sizePx * 1.25; lx += 35)
+                {
+                    for (double ly = -sizePx * 0.7; ly <= sizePx * 0.7; ly += 35)
+                    {
+                        // Skip points within 1.5px of an analytical boundary edge
+                        if (Math.Abs(lx) < 1.5 || Math.Abs(Math.Abs(ly) - 0.5 * Math.Max(0, lx)) < 1.5) continue;
+                        double distArc = Math.Sqrt((lx - arcCenterX) * (lx - arcCenterX) + ly * ly);
+                        if (Math.Abs(distArc - sizePx) < 1.5) continue;
+
+                        Point worldPt = new Point(cone.OriginX, cone.OriginY) + dir * lx + perp * ly;
+                        Assert.Equal(
+                            wpfGeom.FillContains(worldPt),
+                            DiceChaosDisplay.Controls.TacticalOverlayRenderer.IsPointInAoe(cone, worldPt, pxPerFoot));
+                    }
+                }
+            }
+        });
+
+        // 2. Unified zoom clamp between DisplayCalibrationService and ViewportMath
+        double maxOneInchZoom = DisplayCalibrationService.CalculateOneInchZoom(200.0, 96.0, 1.0);
+        double minOneInchZoom = DisplayCalibrationService.CalculateOneInchZoom(40.0, 192.0, 50000.0);
+        Assert.Equal(ViewportMath.MaxZoom, maxOneInchZoom, 6);
+        Assert.Equal(ViewportMath.MinZoom, minOneInchZoom, 6);
+        var highZoomMatrix = ViewportMath.BuildMapToScreenMatrix(new CameraState(0, 0, ViewportMath.MaxZoom, 0), new Size(800, 600));
+        Assert.Equal(ViewportMath.MaxZoom, highZoomMatrix.M11, 6);
+
+        // 3. Atomic writes in CampaignStorageService: clean replacement, zero .tmp leftovers, preserves prior file on cancel
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"DiceChaosAtomic_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string campPath = Path.Combine(tmpDir, "session.dicechaos");
+            var proj1 = new CampaignProject { Name = "Original Intact Campaign" };
+            await CampaignStorageService.SaveCampaignAsync(proj1, campPath);
+            Assert.Empty(Directory.GetFiles(tmpDir, "*.tmp"));
+
+            // Overwrite atomically with updated campaign
+            var proj2 = new CampaignProject { Name = "Updated Atomic Campaign" };
+            await CampaignStorageService.SaveCampaignAsync(proj2, campPath);
+            Assert.Empty(Directory.GetFiles(tmpDir, "*.tmp"));
+            var loaded = await CampaignStorageService.LoadCampaignAsync(campPath);
+            Assert.Equal("Updated Atomic Campaign", loaded.Name);
+
+            // Cancelled save MUST leave prior valid .dicechaos intact with zero .tmp residue!
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            var proj3 = new CampaignProject { Name = "Should Never Corrupt" };
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                CampaignStorageService.SaveCampaignAsync(proj3, campPath, cts.Token));
+            Assert.Empty(Directory.GetFiles(tmpDir, "*.tmp"));
+            var stillIntact = await CampaignStorageService.LoadCampaignAsync(campPath);
+            Assert.Equal("Updated Atomic Campaign", stillIntact.Name);
+
+            // Atomic user settings round-trip in isolated path with zero .tmp leftovers
+            string customSettings = Path.Combine(tmpDir, "settings.json");
+            CampaignStorageService.SaveUserSettings(new AppUserSettings
+            {
+                TouchModeEnabled = true,
+                StaticLightsEnabled = true,
+                PerformanceMode = PerformanceMode.LowPowerEco
+            }, customSettings);
+            Assert.Empty(Directory.GetFiles(tmpDir, "*.tmp"));
+            var reloadedSettings = CampaignStorageService.LoadUserSettings(customSettings);
+            Assert.True(reloadedSettings.TouchModeEnabled);
+            Assert.True(reloadedSettings.StaticLightsEnabled);
+            Assert.Equal(PerformanceMode.LowPowerEco, reloadedSettings.PerformanceMode);
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
     }
 
     private static void RunOnSta(Action action)

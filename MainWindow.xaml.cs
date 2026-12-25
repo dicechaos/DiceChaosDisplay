@@ -313,19 +313,16 @@ public partial class MainWindow : Window
         if (TryGetSceneFromMenuSender(sender) is { } scene)
         {
             await scene.EnsureHydratedAsync();
-            scene.FogEngine?.HideAll();
-            foreach (var r in scene.Rooms) r.IsRevealed = false;
-            _viewModel.HasUnsavedChanges = true;
-            _viewModel.RequestViewportRepaint();
+            _viewModel.HideAllFogForScene(scene);
         }
     }
 
-    private void RemoveSceneCard_Click(object sender, RoutedEventArgs e)
+    private async void RemoveSceneCard_Click(object sender, RoutedEventArgs e)
     {
         if (TryGetSceneFromMenuSender(sender) is { } scene)
         {
-            _viewModel.RemoveScene(scene);
             e.Handled = true;
+            await _viewModel.RemoveSceneAsync(scene);
         }
     }
 
@@ -465,6 +462,7 @@ public partial class MainWindow : Window
         OpenPlayerWindow();
         _viewModel.IsTvCalibrationRulerVisible = true;
         _viewModel.IsRightInspectorExpanded = true;
+        InspectorTabControl.SelectedIndex = 3;
         _viewModel.StatusMessage = "Showing 1-Inch Calibration Shapes on TV — adjust slider in the 'TV & 1\"' tab until it matches a physical 1-inch mini base!";
     }
 
@@ -593,6 +591,12 @@ public partial class MainWindow : Window
     private void OpenShortcuts_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new ShortcutsWindow { Owner = this };
+        dlg.ShowDialog();
+    }
+
+    private void OpenPerformanceTips_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new ShortcutsWindow(focusPerformanceTips: true) { Owner = this };
         dlg.ShowDialog();
     }
 
@@ -1047,7 +1051,8 @@ public partial class MainWindow : Window
             switch (e.Key)
             {
                 case Key.Z:
-                    _viewModel.Undo();
+                    if (shift) _viewModel.Redo();
+                    else _viewModel.Undo();
                     e.Handled = true;
                     break;
                 case Key.Y:

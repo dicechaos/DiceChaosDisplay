@@ -1,138 +1,134 @@
-# Dice Chaos Display — Website & Product Feature Reference
+# Dice Chaos Display — Website & Product Feature Reference (`v1.1.0`)
 
 ## 1. Product Positioning & Copy-Ready Blurbs
 
 - **One-Line Tagline Options:**
-  - *"Zero-lag 4K/8K battlemaps, animated video scenes, and true 1-inch physical miniature scale for tabletop TVs."*
+  - *"Zero-lag 4K/8K multi-floor battlemaps, dynamic lighting & wall-aware Fog of War, and true 1-inch physical miniature scale for tabletop TVs."*
   - *"The native Windows tabletop battlemap display built specifically for playing D&D and TTRPGs with real miniatures on a TV."*
-  - *"Bring your tabletop TV to life—instant Fog of War, exact 1-inch mini calibration, and zero browser lag."*
+  - *"Bring your tabletop TV to life—multi-story `.dcvtt` bundles, instant door-click room reveals, exact 1-inch mini calibration, and zero browser lag."*
 - **Short Website Summary:**
-  - **Dice Chaos Display** is a native, offline-first Windows desktop application designed for Dungeon Masters and Game Masters who run in-person tabletop RPGs on a flat-screen TV, digital gaming table, or projector. It pairs a private **DM Control Screen** with a borderless **Player TV Display**, delivering smooth 4K/8K static and animated battlemaps, instant feathered Fog of War, 1-click room reveals, true 1-inch physical miniature scaling, and glowing under-miniature condition and spell overlays—with no subscriptions, no accounts, and no web-browser stutter.
+  - **Dice Chaos Display** is a native, offline-first Windows desktop application designed for Dungeon Masters and Game Masters who run in-person tabletop RPGs on a flat-screen TV, digital gaming table, or projector. It pairs a private **DM Control Screen** with a spoiler-free borderless **Player TV Display**, delivering smooth 4K/8K multi-floor `.dcvtt` bundles, static and animated battlemaps, wall-aware Fog of War, dynamic door-occluded lighting, true 1-inch physical miniature scaling, touchscreen ergonomics, and glowing under-miniature condition and spell overlays—with no subscriptions, no accounts, and no web-browser stutter.
 - **Core Design Philosophy:**
   - **Built by Dice Chaos ([dicechaos.com](https://dicechaos.com)) for Real Dice & Physical Minis:** Crafted around real handcrafted polyhedral dice and physical miniatures sitting on TV glass—enhancing in-person tabletop play instead of forcing players into browser tabs or monthly VTT subscriptions.
-  - **Part of the 4-App Dice Chaos Tabletop Suite:** Built side-by-side with **[Dice Chaos Maps](https://github.com/dicechaos/DiceChaosMaps)** (free, open-source offline TTRPG battlemap & world atlas cartography studio with true 1-inch tabletop TV & `.dd2vtt` export), **[Dice Chaos Connections](https://github.com/dicechaos/DiceChaosConnections)** (offline campaign mind-map, faction/conspiracy board, and 2nd-screen lore display), and **[Dice Chaos Masters](https://github.com/dicechaos/DiceChaosMasters)** (free offline parametric 3D polyhedral dice master, matched insert blank & MSLA resin support studio)—forge custom dice masters in *Masters*, organize your world in *Connections*, paint multi-story battlemaps & world atlases in *Maps*, and run them under real handmade resin dice and miniatures on TV glass in *Display*!
-  - **100% Local, Offline & Private:** Runs natively on your machine with local files (`.dicechaos` campaigns, images, `.uvtt` bundles, and videos). Zero cloud lock-in, zero internet requirement on game night, and zero recurring fees.
+  - **Part of the Dice Chaos Tabletop Suite:** Built side-by-side with **[Dice Chaos Maps](https://github.com/dicechaos/DiceChaosMaps)** / **Dice Chaos Compass** (offline multi-floor battlemap & world atlas cartography with native `.dcvtt` and `.dd2vtt` export), **[Dice Chaos Connections](https://github.com/dicechaos/DiceChaosConnections)** (offline campaign mind-map, faction/conspiracy board, and 2nd-screen lore display), and **[Dice Chaos Masters](https://github.com/dicechaos/DiceChaosMasters)** (free offline parametric 3D polyhedral dice master, matched insert blank & MSLA resin support studio)—forge custom dice masters in *Masters*, organize your world in *Connections*, paint multi-story battlemaps & world atlases in *Maps*/*Compass*, and run them under real handmade resin dice and miniatures on TV glass in *Display*!
+  - **100% Local, Offline & Private:** Runs natively on your machine with local files (`.dicechaos` campaigns, `.dcvtt` multi-floor bundles, `.dd2vtt`/`.uvtt` maps, images, and videos). Zero cloud lock-in, zero internet requirement on game night, and zero recurring fees.
 
 ---
 
-## 2. Dual-Screen Control & Player TV Broadcast System
+## 2. Dual-Screen Control & Spoiler-Free Player TV Broadcast System
 
 - **Private Stage-and-Push Workflow:**
-  - Load, inspect, edit Fog of War, place secret notes, or align grids privately on the **DM Screen** (`Staged on DM Only`) while players continue viewing the current active map on the TV.
+  - Load, inspect, edit Fog of War, open secret DM dossiers, or align grids privately on the **DM Screen** (`Staged on DM Only`) while players continue viewing the current active map on the TV.
   - Broadcast the staged map to the table whenever you are ready via **Push to TV** (`Ctrl+Enter` or double-clicking a scene card), or enable the **Auto-Push** checkbox for instant 1-click scene switching.
-  - Truthful broadcast status indicators across the top HUD and scene cards clearly distinguish **`● LIVE ON TV`**, **`◌ QUEUED (TV OFF)`**, and **`● STAGED ON DM ONLY`**.
+  - Truthful broadcast status indicators across the top HUD and scene cards clearly distinguish **`● LIVE ON TV`**, **`◌ QUEUED (TV OFF)`**, and **`● STAGED ON DM ONLY`**, plus automatic **100% Fogged** and **Blacked Out** warning banners so the DM always knows why a Player TV screen is dark.
 - **True 1-Click Player TV Power Toggle (`F12`):**
-  - Turn the Player TV window **ON** or **OFF** anytime via the stateful top-bar toggle button (`TV Off` ⇄ `● TV Live` / `● TV Preview`), the `TV Display` menu, **`F12`**, or pressing **`Esc`** while the TV window is focused.
+  - Turn the Player TV window **ON** or **OFF** anytime via the stateful top-bar toggle button (`TV Off` ⇄ `● TV Live` / `● TV Preview`), the `TV` menu, **`F12`**, or pressing **`Esc`** while the TV window is focused.
   - Turning the TV **OFF** cleanly closes the player display back to the Windows desktop and halts secondary viewport rendering while preserving your exact queued scene, camera framing, handouts, and blackout state.
-  - Pushing scenes or staging handouts while the TV is **OFF** updates the background queue quietly without unexpectedly popping open the TV window.
   - Launches on secondary TVs with `ShowActivated = false` so the DM never loses keyboard focus mid-encounter.
 - **Smart Single-Monitor Prep Mode & HDMI Hotplug Detection:**
-  - Automatically detects if the selected display is the same monitor hosting the Dice Chaos Display window (e.g., prepping on a laptop away from the game table) and opens a **resizable 16:9 Floating Preview Window** (`● TV Preview`) instead of trapping your screen behind a borderless overlay (with a manual *Force Fullscreen* menu override if ever needed).
+  - Automatically detects if the selected display is the same monitor hosting Dice Chaos Display (e.g., prepping on a laptop away from the game table) and opens a **resizable 16:9 Floating Preview Window** (`● TV Preview`) instead of trapping your screen behind a borderless overlay (with a manual *Force Fullscreen* menu override if ever needed).
   - Listens to live Windows display changes (`DisplaySettingsChanged`) so plugging in or unplugging an HDMI TV mid-session automatically refreshes connected monitors and adapts window placement.
-- **Spoiler-Safe Blackout & Custom Campaign Standby Screen (`B`):**
-  - Instant **`B`** hotkey toggles a **100% pure pitch-black** blackout screen (or an optional custom **Campaign Splash Image + Banner Title**) to hide map transitions or pause between encounters.
-  - **Automatic Spoiler Guard:** Toggling the Player TV **ON** before any scene has been pushed automatically engages Blackout so players never see an unprepped flash.
+- **Instant Panic Blackout & Custom Campaign Standby Screen (`B`):**
+  - Instant **`B`** hotkey toggles a **100% pure pitch-black** curtain (or an optional custom **Campaign Splash Image + Banner Title**) that covers both the live battlemap and any active projected handout.
+  - **Automatic Spoiler Guard:** Toggling the Player TV **ON** before any scene has been pushed—or removing the currently live scene while the TV is open—automatically engages Blackout so players never see an unprepped flash.
 - **Tabletop TV & Projector Rotation (`0° / 90° / 180° / 270°`):**
   - Rotate the Player TV output in 90-degree increments independently of Windows display settings—ideal for TVs laid flat inside custom gaming tables or players seated across the opposite side of the table.
 
 ---
 
-## 3. True 1-Inch Physical Miniature Scale & Display Calibration
+## 3. Native `.dcvtt` (`v1.0.0`) Multi-Floor & World Atlas Engine
 
-- **Per-Monitor V2 High-DPI Precision:**
-  - Queries native Win32 physical pixel bounds and per-monitor DPI scaling (`100%`, `125%`, `150%`, `200%+`) so 1 tactical grid square on the map renders at **1.00 real physical inch** (`25.4 mm`) on the TV glass regardless of Windows UI scaling.
-- **Two Calibration Workflows:**
-  - **Instant TV Diagonal Size Presets:** Enter your TV's diagonal measurement or click 1-tap presets (`32"`, `43"`, `50"`, `55"`, `65"`) to compute exact hardware Pixels-Per-Inch (PPI) automatically.
-  - **Live On-TV 1-Inch Physical Ruler:** Project an interactive calibration square/circle directly onto the TV glass, place a real 1-inch miniature base on the screen, drag the slider until they match 1:1, and lock the scale permanently to your TV profile.
-- **Three TV Camera Synchronization Modes:**
-  - **Lock TV to 1-Inch Physical Mini Scale:** Locks TV zoom to exact 1-inch miniature scale while letting you pan which section of a large dungeon is currently shown on the TV.
-  - **Mirror DM Pan & Zoom:** Smoothly mirrors the DM Screen camera center and aspect-adjusted zoom on the TV.
-  - **Independent TV Camera:** Decouples DM zoom/pan completely from the TV camera.
-- **Effortless TV Framing from Any Tool:**
-  - Grab and drag the **`✥ TV VIEW`** pill badge on the DM canvas from *any* active tool (even while painting Fog of War), use **`Ctrl + Middle-Drag`**, or press **`C`** to snap the TV camera to your mouse cursor.
-  - Even while the Player TV is **OFF**, a dashed **`✥ TV VIEW (OFF • PRE-AIM)`** guide sized to your target TV's resolution lets you pre-frame the starting room during prep.
+- **Compact 1-Drop Multi-Story Bundles:**
+  - Drop a single `.dcvtt` archive to load multi-floor dungeons, airships, towers, or overland World Atlases with instant lazy thumbnail registration (`thumb.webp`) and on-demand floor plate decoding.
+- **Floating `FLR` Floor Switcher & Bottom-Up Alpha Compositing:**
+  - Switch party elevation in 1 click via the floating **`FLR`** rail (`B1`, `1F`, `2F`, `ROOF`, `SKY`) or `PageUp` / `PageDown`, with optional **Sync TV Floor** decoupling so the DM can peek upstairs privately.
+  - Automatically composites transparent upper/roof/sky plates cleanly over lower ground floors while isolating underground basement levels, with live **Day / Night** plate switching and DM-only **DM Reference Plate** preview.
+- **Interactive Encounter Dossiers & Strict Spoiler Isolation:**
+  - Numbered DM encounter pins (`#1`, `#2`, …) display boxed **Read-Aloud** text, full DM notes, `#tags`, and clickable **`[[Wiki-Links]]`** that jump straight to linked pins, world labels, or scenes.
+  - Unrevealed DM pins (`revealedToPlayers: false`), `dmOnly` world labels, `dmOnly` sub-map pins, VTT wall/door guides, and DM reference plates **never** render onto the Player TV; individual pins can be revealed onto the Player TV live with 1 click.
+- **World Atlas Mode:**
+  - Supports overland maps with calibrated **`scaleBar`** rulers, automatic travel-pace duration readouts (`walk` / `horse` / `ship`), searchable world labels, and cross-scene **`subMapPins`** navigation.
 
 ---
 
-## 4. Zero-Lag 4K / 8K Battlemap, Video & Universal VTT Engine
-
-- **Tiled 4K / 8K GPU Pyramid Architecture:**
-  - Decodes high-resolution battlemaps asynchronously on background threads into a fast overview layer plus frozen **`2048×2048` high-res GPU tiles**.
-  - Real-time viewport frustum culling draws high-resolution tiles only when zoomed in and within view, maintaining fluid 60 FPS pan/zoom on massive 4K and 8K maps.
-- **Looping Animated Video Battlemaps:**
-  - Native support for **`MP4`**, **`WEBM`**, **`MKV`**, **`AVI`**, and **`MOV`** animated battlemaps (via integrated LibVLC offscreen rendering).
-  - **Airspace-Free Compositing:** Video frames render seamlessly *underneath* WPF tactical grids, glowing miniature rings, spell AoE templates, sonar pings, and Fog of War—with dedicated Play/Pause, Mute, and Volume controls.
-- **Universal VTT One-Step Importer (`.dd2vtt` / `.uvtt` / `.df2vtt`):**
-  - Directly imports Universal VTT files exported from **[Dice Chaos Maps](https://github.com/dicechaos/DiceChaosMaps)**, **Dungeondraft**, **Dungeon Alchemist**, **Arkenforge**, and other mapmakers.
-  - Automatically extracts embedded high-res map imagery, sets exact `PixelsPerCell` grid dimensions without manual calibration, and renders optional **DM-Only Cyan Wall & Amber Door/Portal Guides** to assist with accurate Fog of War reveals.
-- **Broad Static Image & Drag-and-Drop Support:**
-  - Supports **`PNG`**, **`JPG` / `JPEG`**, **`WEBP`**, and **`BMP`** maps—drop single or multiple maps (or a `.dicechaos` campaign file) straight from Windows Explorer onto the window.
-- **Smart Multi-Scene Memory Hygiene:**
-  - Keeps your active **Staged DM Scene** and **Live TV Scene** hydrated in memory for instant response while automatically dehydrating inactive background scenes down to lightweight thumbnails until selected.
-
----
-
-## 5. High-Speed Fog of War & 1-Click Dungeon Rooms
+## 4. Wall-Aware Fog of War, Dynamic Lighting & 1-Click Rooms
 
 - **Sub-Millisecond Zero-Copy Fog Engine:**
-  - Powered by SkiaSharp `SKBlendMode.DstOut` alpha masking mapped directly into a WPF `WriteableBitmap` back-buffer (~1 ms per brush step even on 8K maps).
-  - **Adjustable Soft Feathered Edges (`0%–100%`):** Smooth radial/gaussian edge feathering gives revealed rooms organic, atmospheric shadows rather than harsh pixelated blocks.
-- **Three Interactive Fog Painting Tools:**
-  - **Fog Brush (`2`):** Smooth freehand reveal/hide strokes with live cursor radius preview (`[` / `]` or `Shift + Mouse Wheel` to resize on the fly).
-  - **Fog Box (`3`):** Click-and-drag rectangular reveals or hides for clean dungeon rooms and hallways.
-  - **Fog Polygon (`4`):** Click corner-by-corner to carve out angled caverns, cones of vision, or irregular chambers (`Enter`, `Double-Click`, or `Right-Click` to finish).
-  - **Instant Inverse Painting:** Hold **`Right-Drag`** at any time to paint the opposite fog operation (re-hide fog while in Reveal mode) without switching buttons.
-- **Pre-Pped 1-Click Fog Rooms (`5`):**
-  - Outline and name every room of a dungeon during session prep (`Entry Hall`, `Guard Barracks`, `Vault`, etc.).
-  - During live play, clickable **`LOCKED • Room Name`** / **`OPEN • Room Name`** badges float on the DM map (and in the Layers sidebar)—click any badge once to instantly reveal or re-fog that entire room on the Player TV.
-- **Dual-Opacity DM vs. Player Fog:**
-  - Players always see **100% solid opaque black fog** on the TV (zero accidental transparency leaks), while the DM adjusts a dedicated **DM Fog Opacity** slider (`0%–95%`) or toggles DM fog preview off completely to read room details underneath.
+  - Powered by SkiaSharp `SKBlendMode.DstOut` alpha masking mapped directly into a WPF `WriteableBitmap` back-buffer (~1 ms per brush step even on 8K maps) with adjustable **Soft Feathered Edges (`0%–100%`)**.
+- **Wall-Aware Exterior Fog & Door-Click Auto-Reveal:**
+  - **`🌤 Reveal Outside`:** 1-click BFS flood-fill reveals outdoor streets, courtyards, and canals while leaving every closed building interior 100% shrouded in fog.
+  - **Door-Click Auto-Reveal:** Click any closed `.dcvtt` door, gate, or hatch in Select mode to swing it open and atomically reveal the connected room interior behind it—with a single `Ctrl+Z` undoing both the door state and the room reveal together.
+  - **Double-Click Enclosed Room Toggle:** Double-click inside any wall-bounded room on a `.dcvtt` floor to toggle fog for that room cleanly.
+  - **Right-Click Portal Controls:** Lock/unlock portals and toggle whether a closed door or window blocks light (`BlocksLightWhenClosed`), with overrides persisted in `.dicechaos` saves.
+- **Per-Floor Dynamic Lighting & Zero-Leak Line-of-Sight (`👁 Dynamic LoS`):**
+  - Real-time 2D raycast shadows from per-floor point lights and directional spotlights (`coneAngleDeg`, `directionRad`, `flicker`) plus ambient lighting presets (`Day`, `Dusk`, `Midnight Noir`, etc.), strictly isolated per floor with zero cross-floor light bleed.
+  - Toggle **`👁 Dynamic LoS`** (with per-floor **`🌤 Exterior Lit`**) so walls and closed doors naturally carve live player visibility without light leaking across building walls.
+- **Interactive Fog Painting & Pre-Prepped 1-Click Rooms:**
+  - **Fog Brush (`2`)**, **Fog Box (`3`)**, **Fog Polygon (`4`)**, and **1-Click Fog Rooms (`5`)** with instant **`Right-Drag`** inverse painting and independent DM translucent preview vs. 100% solid opaque black Player TV fog.
 
 ---
 
-## 6. Physical-Miniature Tactical Overlay Suite
+## 5. True 1-Inch Physical Miniature Scale & Display Calibration
+
+- **Per-Monitor V2 High-DPI Precision:**
+  - Queries native Win32 physical pixel bounds and per-monitor DPI scaling (`100%`, `125%`, `150%`, `200%+`) so 1 tactical grid square renders at **1.00 real physical inch** (`25.4 mm`) on the TV glass regardless of Windows UI scaling.
+  - Automatically applies `.dcvtt` `tvCalibration` metadata (`diagonalInches`, `exactPpi`) for the active session without overwriting your saved global TV profile.
+- **Two Calibration Workflows:**
+  - **Instant TV Diagonal Size Presets (`32"`, `43"`, `50"`, `55"`, `65"`):** Auto-calculates hardware Pixels-Per-Inch (PPI).
+  - **Live On-TV 1-Inch Physical Ruler:** Projects a 1-inch calibration square/circle directly onto the TV glass and jumps straight to the **`TV & 1"`** slider tab so you can match a real miniature base 1:1.
+- **Three TV Camera Sync Modes & Effortless Framing:**
+  - **Lock TV to 1-Inch Physical Mini Scale**, **Mirror DM Pan & Zoom**, or **Independent TV Camera**.
+  - Drag the **`✥ TV VIEW`** pill badge from any tool, use **`Ctrl + Middle-Drag`**, or press **`C`** to center the TV at the cursor—even while the TV is OFF (`PRE-AIM` guide).
+
+---
+
+## 6. Zero-Lag 4K / 8K Battlemaps, Animated Videos & Low-End Hardware Optimization
+
+- **Tiled 4K / 8K GPU Pyramid & Sparse Transparent Tile Culling:**
+  - Decodes high-resolution maps asynchronously into an overview layer plus frozen **`2048×2048` high-res GPU tiles**, skipping empty transparent tiles on upper `.dcvtt` floors for massive RAM savings.
+- **Looping Animated Video Battlemaps:**
+  - Native **`MP4`**, **`WEBM`**, **`MKV`**, **`AVI`**, and **`MOV`** playback via airspace-free WPF `MediaPlayer` + lock-free triple-buffered `LibVLCSharp` rendering underneath grids, tokens, AoEs, and Fog of War.
+- **Universal VTT (`.dd2vtt` / `.uvtt` / `.df2vtt`) & Static Images (`PNG`, `JPG`, `WEBP`, `BMP`):**
+  - Drag-and-drop single or multiple maps straight from Explorer, with automatic `.dd2vtt` grid sizing and DM wall/portal guides.
+- **`⚡ Eco` Mode & `Static Lights` for Older Laptops & Surface Tablets:**
+  - Automatically detects lower-RAM / integrated-GPU laptops (`<= 8 GB` RAM or `<= 4` cores) and scales internal lightmaps, LRU floor caching, and idle video suspension while **preserving full native 4K sharpness on 4K TVs**.
+  - **`Static Lights`** freezes animated torch flicker for **0% idle CPU/GPU usage** between moves, paired with an in-app **`F1` / `Help → Performance Tips`** guide.
+
+---
+
+## 7. Physical-Miniature Tactical Overlay Suite & Touchscreen Ergonomics
 
 - **Under-Mini Glowing Condition & Aura Rings (`T`):**
-  - Purpose-built to shine *underneath* real physical miniatures placed on the TV screen!
-  - **Clutter-Free Glow-Only Default:** Places clean neon rings with zero floating text boxes by default, plus 1-click D&D 5e presets: **`Glow Only`**, **`Concentrating`**, **`Bloodied`**, **`Blessed`**, **`Hexed`**, **`Poisoned`**, **`Prone`**, **`Aura 10ft`**, and **`Spirit 15ft`**.
-  - **Creature Footprints & Auras:** Supports **`1×1` Medium**, **`2×2` Large**, **`3×3` Huge**, and **`4×4` Gargantuan** bases (up to `10×10`), optional outer aura rings (`10ft`, `15ft`, `30ft`, up to `120ft`), optional grid-center snapping, per-ring Player TV visibility, and auto-numbered digital **Monster Tokens** (`Goblin 1`, `Goblin 2`, etc.) when running horde encounters without enough physical minis.
+  - Glow-only default + 1-click 5e presets (`Concentrating`, `Bloodied`, `Blessed`, `Hexed`, `Poisoned`, `Prone`, `Aura 10ft`, `Spirit 15ft`), `1×1` to `10×10` footprints, outer aura rings up to `120ft`, grid snapping, and auto-numbered digital **Monster Tokens**.
 - **5e Spell Area-of-Effect (AoE) Templates (`A`):**
-  - Drop accurate **`Sphere`**, **`5e Cone`**, **`Cube`**, and **`Line`** spell overlays (`5ft`–`500ft` sizes, `10ft`/`15ft`/`20ft`/`30ft`/`60ft` quick buttons, custom line widths, and elemental color swatches for Fire, Cold, Lightning, Necrotic, Acid/Poison, and Radiant).
-  - Rotate cones, cubes, and lines live via `Shift + Mouse Wheel` or the inspector angle slider (`-180°` to `+180°`).
-  - **Clean Hover-Only Size Labels:** Overlapping AoE zones stay visually clean by showing size pills only when hovered or selected (with an optional *Always Show Labels* toggle) and 1-click **Clear All AoEs**.
-- **Interactive 3×3 Visual Grid Matcher (`6`) & Square/Hex Grids:**
-  - Align baked-in map grids in seconds: drag the **White Top-Left** handle to a grid intersection and drag the **Gold Bottom-Right** handle across a `3×3` block of squares to auto-calculate exact `PixelsPerCell` and X/Y offsets.
-  - Supports **Square**, **Hex Flat-Top**, and **Hex Pointy-Top** tactical grids, `±0.1 px` / `±1 px` fine-nudge buttons, adjustable opacity, and White/Black/Gold/Cyan grid colors.
-- **Multi-Rule Distance Ruler (`9`):**
-  - Click-and-drag measurement showing both **Feet** and **Squares/Cells** using **`5-5-5` (Standard 5e)**, **`5-10-5` (Variant/3.5e/PF Alternating Diagonals)**, or **`Euclidean` (True Geometric)** rules, with a toggle to show or hide the ruler on the Player TV.
-- **Sonar Table Ping (`8` or `Alt + Click` from Any Tool):**
-  - **`Alt + Left-Click`** anywhere on the map triggers an animated, expanding neon sonar beacon on both the DM screen and Player TV—point out doors, traps, or targets without reaching across players' miniatures.
-- **Freehand Tactical Pencil (`7`) & Secret DM-Only Note Pins (`N`):**
-  - Sketch live hazards, rubble, or spell walls in multiple colors/thicknesses on the shared map.
-  - Drop **Secret DM Pins** (`🔒 NEVER ON TV`) with custom map codes (`1`, `A2`, `Trap`), titles, color tags, and multi-line encounter/DC notes visible exclusively on the DM Screen canvas.
+  - Accurate **`Sphere`**, **`5e Cone`** (with exact arc-tip hit-testing), **`Cube`**, and **`Line`** overlays (`5ft`–`500ft`), elemental swatches, live rotation (`Shift + Mouse Wheel` or on-screen rotate controls), hover-only labels, and 1-click **Clear All AoEs**.
+- **3×3 Visual Grid Matcher (`6`), Square/Hex Grids, Multi-Rule Ruler (`9`), Sonar Ping (`8` / `Alt+Click`), & Pencil (`7`):**
+  - Align baked grids in seconds, switch Square / Hex Flat / Hex Pointy grids, measure `5-5-5` / `5-10-5` / `Euclidean` distances, fire animated neon sonar beacons, and sketch freehand tactical notes.
+- **First-Class Touchscreen & Tablet Support (`👆 Touch` Mode):**
+  - **2-Finger Pinch-Zoom & Pan** from any active tool (automatically rolling back accidental staggered single-finger strokes), **`480–500 ms` Press-and-Hold** context menus, swipeable rails/inspector, and 1-tap **`👆 Touch`** enlarged hit targets and spacing.
 
 ---
 
-## 7. Handout Presenter, Campaign Files & Tabletop UX
+## 8. Handouts, Crash-Safe Campaigns & Built-In GitHub Self-Updater
 
 - **Pre-Staged Handout Gallery & Ad-Hoc Flash Presenter:**
-  - Pre-load NPC portraits, monster illustrations, handwritten letters, and puzzle handouts directly into your campaign's **Handouts** tab with visual thumbnails.
-  - Click **Project on TV** to display crisp fullscreen framed artwork over the map on the Player TV (auto-rotated to match your TV's table orientation!), or flash an ad-hoc image file on the fly and click **Dismiss** to return instantly to combat.
-- **Portable `.dicechaos` Campaign Saves & Recent Files:**
-  - Single-file `.dicechaos` JSON campaign format persists your scene list, compressed Fog of War masks, 1-click room polygons, grid calibration, miniature rings, spell AoEs, pencil sketches, secret DM pins, handout gallery, and TV calibration profile.
-  - Includes `Ctrl+S` Save, `Ctrl+Shift+S` Save As, unsaved-changes exit protection, and a dynamically populated **Recent Campaigns** menu.
-- **Unified Multi-Domain Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):**
-  - Per-scene undo/redo stack seamlessly tracks and reverses Fog strokes, Reveal/Hide All, 1-Click Room toggles, Spell AoE placements & bulk clears, Mini Rings, Pencil drawings, and DM Pins in exact chronological order.
-- **Purpose-Built Dark Tabletop Ergonomics:**
-  - Custom low-glare midnight-slate UI designed for dimly lit game rooms, featuring crisp vector tool iconography, a dynamic **Contextual Tool Options Strip** above the canvas, a **4-Tab Collapsible Inspector** (`Fog & Layers`, `Handouts`, `Grid & Media`, `TV & 1"`), a collapsible **Bottom Visual Scene Strip** with right-click scene management (`Duplicate`, `Reorder`, `Reset Fog`, `Push`), right-click canvas object menus, **`Tab` Focus Mode**, **`F11` Fullscreen Window**, and an in-app **`F1` Keyboard, Mouse & Touch Controls** guide.
+  - Stage NPC portraits, monster art, letters, and puzzles with visual thumbnails and project them fullscreen on the Player TV (auto-rotated to match table orientation).
+- **Atomic Crash-Safe `.dicechaos` Campaigns & Save-on-Exit Protection:**
+  - Single-file `.dicechaos` JSON campaigns persist scenes, per-floor fog masks, portal closed/locked/light-blocking overrides, 1-click rooms, grids, rings, AoEs, pencil strokes, DM pins, handouts, and TV calibration using atomic temp-file replacement so mid-write crashes never corrupt saves.
+  - Dark 3-button **Save & Exit / Exit Without Saving / Cancel** confirmation dialog prevents accidental data loss.
+- **Unified Multi-Domain Undo / Redo (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):**
+  - Chronologically reverses Fog strokes, Reveal/Hide/Exterior fog, Scene Card Fog Reset, Door toggles & auto-reveals, 1-Click Rooms, AoEs, Mini Rings, Pencil sketches, and DM Pins.
+- **Built-In GitHub Self-Updater (`Help → Check for Updates`):**
+  - Silently checks GitHub Releases on startup (including optional beta release notifications), validates downloads with fail-closed **`SHA-256`** checksum verification + HTTPS host allowlist + ZIP-slip protection, and applies upgrades via non-destructive `robocopy` (never deleting user `.dicechaos` campaigns or battlemaps).
 
 ---
 
-## 8. Technical Summary (For Download / Specs Section)
+## 9. Technical Summary (For Download / Specs Section)
 
 - **Platform:** Native Windows (`x64`, Windows 10 / Windows 11) with Per-Monitor V2 High-DPI awareness.
-- **Runtime & Rendering Stack:** `.NET 10` WPF hardware-accelerated `MatrixTransform` viewport + `SkiaSharp` zero-copy alpha compositing + `LibVLCSharp` offscreen video decoding.
+- **Runtime & Rendering Stack:** `.NET 10` WPF hardware-accelerated `MatrixTransform` viewport + `SkiaSharp` zero-copy alpha & lighting compositing + `LibVLCSharp` triple-buffered offscreen video decoding.
 - **Supported Map & Media Formats:**
+  - **Multi-Floor & World Atlas Bundles:** `.dcvtt` (`v1.0.0`, ZIP + WebP/PNG plates + walls/portals/lights/DM dossiers)
   - **Static Maps:** `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp` (tested up to `8192×8192` 8K+ resolutions)
   - **Universal VTT Bundles:** `.dd2vtt`, `.uvtt`, `.df2vtt` (auto-grid + wall/portal extraction)
   - **Animated Video Maps:** `.mp4`, `.webm`, `.mkv`, `.avi`, `.mov`

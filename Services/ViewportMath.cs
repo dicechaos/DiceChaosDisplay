@@ -13,7 +13,7 @@ public readonly record struct CameraState(
 public static class ViewportMath
 {
     public const double MinZoom = 0.02;
-    public const double MaxZoom = 16.0;
+    public const double MaxZoom = 20.0;
 
     /// <summary>
     /// Builds the affine Matrix transforming Map Coordinates -> Viewport Screen Coordinates (DIPs).

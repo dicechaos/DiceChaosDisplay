@@ -5,9 +5,20 @@ namespace DiceChaosDisplay.Views;
 
 public partial class ShortcutsWindow : Window
 {
-    public ShortcutsWindow()
+    public ShortcutsWindow(bool focusPerformanceTips = false)
     {
         InitializeComponent();
+        if (focusPerformanceTips)
+        {
+            Loaded += OnLoadedFocusPerformanceTips;
+        }
+    }
+
+    private void OnLoadedFocusPerformanceTips(object sender, RoutedEventArgs e)
+    {
+        Loaded -= OnLoadedFocusPerformanceTips;
+        ContentScrollViewer?.UpdateLayout();
+        ContentScrollViewer?.ScrollToBottom();
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

@@ -34,7 +34,8 @@ public sealed class DynamicLightingEngine : IDisposable
     private FloodRegionMask? _cachedExteriorMask;
     private int _cachedPortalVersion = -1;
     private string _cachedFloorId = "";
-    private string _lastRenderSignature = "";
+    private string _lastLightmapSignature = "";
+    private string _lastLosSignature = "";
     private DateTime _lastFlickerRenderUtc = DateTime.MinValue;
 
     private WriteableBitmap? _lightmapBitmap;
@@ -46,6 +47,7 @@ public sealed class DynamicLightingEngine : IDisposable
     public bool HasLightmapAllocated => _lightmapBitmap is not null;
     public bool HasDynamicLosFogAllocated => _dynamicLosFogBitmap is not null;
     public int LastRecomputedLightCount { get; private set; }
+    public int TotalLosRasterizations { get; private set; }
 
     public int LightmapWidth => _lightW;
     public int LightmapHeight => _lightH;
@@ -75,7 +77,9 @@ public sealed class DynamicLightingEngine : IDisposable
     public void InvalidateCache()
     {
         _cachedPortalVersion = -1;
-        _lastRenderSignature = "";
+        _cachedFloorId = "";
+        _lastLightmapSignature = "";
+        _lastLosSignature = "";
         _cachedLightPolygons.Clear();
         DisposeCachedLightPaths();
         _pendingDirtyPortalBounds.Clear();
@@ -102,7 +106,8 @@ public sealed class DynamicLightingEngine : IDisposable
         }
 
         _cachedExteriorMask = null;
-        _lastRenderSignature = "";
+        _lastLightmapSignature = "";
+        _lastLosSignature = "";
     }
 
     public byte SampleDynamicLosFogAlpha(double mapX, double mapY)
@@ -203,25 +208,32 @@ public sealed class DynamicLightingEngine : IDisposable
             visionHash = hc.ToHashCode();
         }
 
-        string signature = $"{floorId}:{portalStateVersion}:{renderLightmap}:{lighting.AmbientColorHex}:{lighting.AmbientIntensity:0.###}:{lighting.ShadowSoftness:0.###}:{renderDynamicLosFog}:{includeExteriorInLos}:{enableFlickerAnimation}:{partyVisionRadiusPx:0}:{visionHash}";
-        if (signature == _lastRenderSignature)
-        {
-            int minInterval = Math.Max(40, flickerIntervalMs);
-            if (!hasFlicker || (ts - _lastFlickerRenderUtc).TotalMilliseconds < minInterval)
-                return;
-        }
+        string lightmapSig = $"{floorId}:{portalStateVersion}:{lighting.AmbientColorHex}:{lighting.AmbientIntensity:0.###}:{lighting.ShadowSoftness:0.###}:{enableFlickerAnimation}";
+        string losSig = $"{floorId}:{portalStateVersion}:{includeExteriorInLos}:{partyVisionRadiusPx:0}:{visionHash}";
 
-        _lastRenderSignature = signature;
-        _lastFlickerRenderUtc = ts;
+        int minInterval = Math.Max(40, flickerIntervalMs);
+        bool needsLightmap = renderLightmap &&
+            (lightmapSig != _lastLightmapSignature ||
+             (hasFlicker && (ts - _lastFlickerRenderUtc).TotalMilliseconds >= minInterval));
 
-        if (renderLightmap)
+        // Dynamic LoS fog is completely independent of torch flicker — never re-raycast player vision on flicker ticks!
+        bool needsLos = renderDynamicLosFog && losSig != _lastLosSignature;
+
+        if (!needsLightmap && !needsLos)
+            return;
+
+        if (needsLightmap)
         {
+            _lastLightmapSignature = lightmapSig;
+            _lastFlickerRenderUtc = ts;
             double timeSec = ts.Ticks / 10_000_000.0;
             RasterizeLightmap(lights, lighting, timeSec, enableFlickerAnimation);
         }
 
-        if (renderDynamicLosFog)
+        if (needsLos)
         {
+            _lastLosSignature = losSig;
+            TotalLosRasterizations++;
             RasterizeDynamicLosFog(lights, _cachedOccluders, visionPts, partyVisionRadiusPx, includeExteriorInLos);
         }
     }
@@ -285,6 +297,11 @@ public sealed class DynamicLightingEngine : IDisposable
         _pendingDirtyPortalBounds.Clear();
         _cachedOccluders.Clear();
         _cachedExteriorMask = null;
+        _cachedFloorId = "";
+        _cachedPortalVersion = -1;
+        _lastLightmapSignature = "";
+        _lastLosSignature = "";
+        LastRecomputedLightCount = 0;
     }
 
     public static List<(Point A, Point B)> CollectActiveOccluders(

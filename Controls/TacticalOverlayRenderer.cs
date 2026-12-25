@@ -16,6 +16,80 @@ public static class TacticalOverlayRenderer
 {
     private static readonly Typeface UiBoldTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
+    public static StreamGeometry BuildConeGeometry(Point origin, double sizePx, double directionDegrees)
+    {
+        double rad = directionDegrees * Math.PI / 180.0;
+        Vector dir = new(Math.Cos(rad), Math.Sin(rad));
+        Vector perp = new(-dir.Y, dir.X);
+        Point endCenter = origin + dir * sizePx;
+        Point left = endCenter + perp * (sizePx * 0.5);
+        Point right = endCenter - perp * (sizePx * 0.5);
+
+        var geom = new StreamGeometry();
+        using (var ctx = geom.Open())
+        {
+            ctx.BeginFigure(origin, isFilled: true, isClosed: true);
+            ctx.LineTo(left, isStroked: true, isSmoothJoin: true);
+            ctx.ArcTo(right, new Size(sizePx, sizePx), 0, false, SweepDirection.Counterclockwise, isStroked: true, isSmoothJoin: true);
+        }
+        geom.Freeze();
+        return geom;
+    }
+
+    public static bool IsPointInAoe(AoeTemplateModel aoe, Point mapPt, double pxPerFoot)
+    {
+        Point origin = new(aoe.OriginX, aoe.OriginY);
+        double sizePx = Math.Max(0.0, aoe.SizeFeet * pxPerFoot);
+        if (sizePx <= 0.0001) return false;
+        Vector v = mapPt - origin;
+
+        switch (aoe.Shape)
+        {
+            case AoeShape.Sphere:
+                return v.LengthSquared <= sizePx * sizePx;
+            case AoeShape.Cube:
+            {
+                double rad = -aoe.DirectionDegrees * Math.PI / 180.0;
+                double cos = Math.Cos(rad);
+                double sin = Math.Sin(rad);
+                double lx = v.X * cos - v.Y * sin;
+                double ly = v.X * sin + v.Y * cos;
+                double half = sizePx * 0.5;
+                return Math.Abs(lx) <= half && Math.Abs(ly) <= half;
+            }
+            case AoeShape.Cone:
+            {
+                // Rotate into cone-local space (+X along DirectionDegrees):
+                // Matches BuildConeGeometry's two straight legs (|ly| <= 0.5*lx, lx >= 0)
+                // closed by a minor circular arc of radius sizePx through (sizePx, ±0.5*sizePx),
+                // centered at ((1 - sqrt(3)/2) * sizePx, 0).
+                double rad = -aoe.DirectionDegrees * Math.PI / 180.0;
+                double cos = Math.Cos(rad);
+                double sin = Math.Sin(rad);
+                double lx = v.X * cos - v.Y * sin;
+                double ly = v.X * sin + v.Y * cos;
+                if (lx < 0.0 || Math.Abs(ly) > 0.5 * lx)
+                    return false;
+
+                double arcCenterX = (1.0 - Math.Sqrt(3.0) * 0.5) * sizePx;
+                double dx = lx - arcCenterX;
+                return dx * dx + ly * ly <= sizePx * sizePx;
+            }
+            case AoeShape.Line:
+            {
+                double rad = -aoe.DirectionDegrees * Math.PI / 180.0;
+                double cos = Math.Cos(rad);
+                double sin = Math.Sin(rad);
+                double lx = v.X * cos - v.Y * sin;
+                double ly = v.X * sin + v.Y * cos;
+                double halfW = Math.Max(5.0, aoe.WidthFeet * pxPerFoot) * 0.5;
+                return lx >= 0.0 && lx <= sizePx && Math.Abs(ly) <= halfW;
+            }
+            default:
+                return false;
+        }
+    }
+
     public static void DrawAoeTemplates(
         DrawingContext dc,
         IEnumerable<AoeTemplateModel> templates,
@@ -74,20 +148,7 @@ public static class TacticalOverlayRenderer
                 case AoeShape.Cone:
                 {
                     // D&D 5e PHB rule: width at distance D equals D (half-angle = atan(0.5))
-                    var geom = new StreamGeometry();
-                    using (var ctx = geom.Open())
-                    {
-                        Vector dir = new(Math.Cos(rad), Math.Sin(rad));
-                        Vector perp = new(-dir.Y, dir.X);
-                        Point endCenter = origin + dir * sizePx;
-                        Point left = endCenter + perp * (sizePx * 0.5);
-                        Point right = endCenter - perp * (sizePx * 0.5);
-
-                        ctx.BeginFigure(origin, isFilled: true, isClosed: true);
-                        ctx.LineTo(left, isStroked: true, isSmoothJoin: true);
-                        ctx.ArcTo(right, new Size(sizePx, sizePx), 0, false, SweepDirection.Counterclockwise, isStroked: true, isSmoothJoin: true);
-                    }
-                    geom.Freeze();
+                    var geom = BuildConeGeometry(origin, sizePx, aoe.DirectionDegrees);
                     dc.DrawGeometry(fillBrush, pen, geom);
                     break;
                 }

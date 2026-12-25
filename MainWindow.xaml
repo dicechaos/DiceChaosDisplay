@@ -156,8 +156,9 @@
                             <MenuItem Header="Dismiss Active Handout" IsEnabled="{Binding IsHandoutVisible}" Click="DismissHandout_Click"/>
                         </MenuItem>
 
-                        <MenuItem Header="_Help">
+                        <MenuItem x:Name="HelpMenu" Header="_Help">
                             <MenuItem Header="Keyboard, Mouse &amp; Touch Controls" InputGestureText="F1" Click="OpenShortcuts_Click"/>
+                            <MenuItem Header="Performance Tips (Older Laptops &amp; Tablets)" Click="OpenPerformanceTips_Click"/>
                             <Separator/>
                             <MenuItem Header="Check for Updates..." Click="CheckForUpdates_Click"/>
                             <MenuItem Header="Check for Updates on Startup" IsCheckable="True" IsChecked="{Binding CheckForUpdatesOnStartup}"/>

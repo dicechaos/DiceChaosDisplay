@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using DiceChaosDisplay.ViewModels;
 
 namespace DiceChaosDisplay.Models;
@@ -128,9 +129,13 @@ public sealed class DmPinModel : ObservableObject
     public string? LevelId { get => _levelId; set => SetProperty(ref _levelId, value); }
     public string? LinkedDocId { get => _linkedDocId; set => SetProperty(ref _linkedDocId, value); }
 
+    [JsonIgnore]
     public bool HasReadAloud => !string.IsNullOrWhiteSpace(_readAloud);
+    [JsonIgnore]
     public bool HasTags => _tags.Count > 0;
+    [JsonIgnore]
     public string TagsDisplay => string.Join(" · ", _tags.Select(t => $"#{t}"));
+    [JsonIgnore]
     public bool HasWikiLinks =>
         (_notes?.Contains("[[", StringComparison.Ordinal) ?? false) ||
         (_readAloud?.Contains("[[", StringComparison.Ordinal) ?? false);

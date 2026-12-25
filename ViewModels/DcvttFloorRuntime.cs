@@ -95,6 +95,8 @@ public sealed class DcvttFloorRuntime : ObservableObject
                     p.Closed = savedClosed;
                 if (savedFloorState.PortalLockedStates.TryGetValue(p.Id, out bool savedLocked))
                     p.Locked = savedLocked;
+                if (savedFloorState.PortalBlocksLightStates.TryGetValue(p.Id, out bool savedBlocksLight))
+                    p.BlocksLightWhenClosed = savedBlocksLight;
             }
             Portals.Add(p);
         }

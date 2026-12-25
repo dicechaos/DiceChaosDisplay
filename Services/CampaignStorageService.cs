@@ -35,12 +35,34 @@ public static class CampaignStorageService
 
     public static async Task SaveCampaignAsync(CampaignProject project, string filePath, CancellationToken ct = default)
     {
-        string? campaignDir = Path.GetDirectoryName(Path.GetFullPath(filePath));
+        string fullPath = Path.GetFullPath(filePath);
+        string? campaignDir = Path.GetDirectoryName(fullPath);
         var normalized = CreateNormalizedShallowCopy(project, campaignDir, makeRelative: true);
 
         Directory.CreateDirectory(campaignDir ?? ".");
-        await using var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None);
-        await JsonSerializer.SerializeAsync(fs, normalized, JsonOptions, ct);
+        string tempPath = $"{fullPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            {
+                await JsonSerializer.SerializeAsync(fs, normalized, JsonOptions, ct);
+                await fs.FlushAsync(ct);
+            }
+
+            File.Move(tempPath, fullPath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath)) File.Delete(tempPath);
+            }
+            catch
+            {
+                // Best-effort cleanup of incomplete temp write
+            }
+            throw;
+        }
     }
 
     public static async Task<CampaignProject> LoadCampaignAsync(string filePath, CancellationToken ct = default)
@@ -56,13 +78,14 @@ public static class CampaignStorageService
         return project;
     }
 
-    public static AppUserSettings LoadUserSettings()
+    public static AppUserSettings LoadUserSettings(string? customPath = null)
     {
+        string targetPath = string.IsNullOrWhiteSpace(customPath) ? SettingsFilePath : Path.GetFullPath(customPath);
         try
         {
-            if (File.Exists(SettingsFilePath))
+            if (File.Exists(targetPath))
             {
-                string json = File.ReadAllText(SettingsFilePath);
+                string json = File.ReadAllText(targetPath);
                 return JsonSerializer.Deserialize<AppUserSettings>(json, JsonOptions) ?? new AppUserSettings();
             }
         }
@@ -73,17 +96,33 @@ public static class CampaignStorageService
         return new AppUserSettings();
     }
 
-    public static void SaveUserSettings(AppUserSettings settings)
+    public static void SaveUserSettings(AppUserSettings settings, string? customPath = null)
     {
+        string targetPath = string.IsNullOrWhiteSpace(customPath) ? SettingsFilePath : Path.GetFullPath(customPath);
+        string? tempPath = null;
         try
         {
-            string? dir = Path.GetDirectoryName(SettingsFilePath);
+            string? dir = Path.GetDirectoryName(targetPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             string json = JsonSerializer.Serialize(settings, JsonOptions);
-            File.WriteAllText(SettingsFilePath, json);
+            tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, targetPath, overwrite: true);
+            tempPath = null;
         }
         catch
         {
+            if (tempPath is not null)
+            {
+                try
+                {
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                }
+                catch
+                {
+                    // Best-effort cleanup of incomplete temp write
+                }
+            }
             // Non-critical persistence
         }
     }

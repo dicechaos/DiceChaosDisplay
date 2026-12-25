@@ -24,6 +24,12 @@
 
 > **Part of the Dice Chaos Tabletop Suite:** Built side-by-side with **[Dice Chaos Maps](https://github.com/dicechaos/DiceChaosMaps)** (free, open-source offline TTRPG battlemap & world atlas cartography studio with true 1-inch tabletop TV & `.dd2vtt` export), **[Dice Chaos Connections](https://github.com/dicechaos/DiceChaosConnections)** (offline TTRPG campaign mind-map, conspiracy board & zero-spoiler 2nd-screen lore display), and **[Dice Chaos Masters](https://github.com/dicechaos/DiceChaosMasters)** (free offline parametric 3D polyhedral dice master, matched insert blank & MSLA resin support studio). Forge custom dice masters in *Masters*, organize your NPCs and plot webs in *Connections*, paint multi-story dungeons & world atlases in *Maps*, and run them under physical miniatures and real handmade resin dice on your table TV in *Display*—or equip your party at **[dicechaos.com](https://dicechaos.com)**. Found a bug or have a feature request? [Open an issue on GitHub](https://github.com/dicechaos/DiceChaosDisplay/issues).
 
+<p align="center">
+  <a href="docs/screenshots/01-hero-dm-control-studio.png"><img src="docs/screenshots/01-hero-dm-control-studio.png" width="100%" alt="Dice Chaos Display DM Control Screen running a 7-floor 4K .dcvtt battlemap with dynamic lighting, Fog of War, and 1-inch TV calibration" /></a>
+  <br />
+  <em>Private DM Control Screen: 7-floor <code>.dcvtt</code> stack, translucent DM Fog preview, clickable doors, dynamic floor lighting, secret encounter pins, and the live 1-inch <code>TV VIEW</code> framing guide.</em>
+</p>
+
 ---
 
 ## Download & Install
@@ -33,6 +39,61 @@
 3. **Built-In GitHub Updates:** Use **`Help → Check for Updates...`** (or the non-blocking status-bar update badge) to download SHA-256-verified updates directly from GitHub Releases without losing local `.dicechaos` campaigns or maps.
 
 > **Windows SmartScreen Note:** Because builds are not yet signed with a commercial EV certificate, Windows may display *"Windows protected your PC"* on first launch. Click **More info** -> **Run anyway**.
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/02-player-tv-zero-spoiler-view.png"><img src="docs/screenshots/02-player-tv-zero-spoiler-view.png" alt="Zero-Spoiler Player TV Display" /></a>
+      <br /><strong>Zero-Spoiler Player TV Display</strong><br />
+      <sub>Solid pitch-black Fog of War over unopened rooms, dynamic lighting, and zero DM pins, walls, or UI chrome.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/05-multi-floor-and-dm-dossier.png"><img src="docs/screenshots/05-multi-floor-and-dm-dossier.png" alt="Multi-Floor .dcvtt Stacking & DM Encounter Dossiers" /></a>
+      <br /><strong>Multi-Floor <code>.dcvtt</code> Stacking &amp; DM Encounter Dossiers</strong><br />
+      <sub>Bottom-up alpha compositing across floors paired with spoiler-safe encounter dossiers, notes, and read-aloud boxes.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/03-dynamic-los-tactical-combat.png"><img src="docs/screenshots/03-dynamic-los-tactical-combat.png" alt="Dynamic LoS, Under-Mini Glow Rings & Spell AoEs (DM)" /></a>
+      <br /><strong>Dynamic LoS, Glow Rings &amp; 5e Spell AoEs (DM)</strong><br />
+      <sub><code>Exterior Lit</code> raycast visibility, clean under-miniature condition rings, 10ft auras, and rotatable 5e Spell AoE templates.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/04-player-tv-combat-rings-aoe.png"><img src="docs/screenshots/04-player-tv-combat-rings-aoe.png" alt="Tactical Rings & Spell AoEs (Player TV)" /></a>
+      <br /><strong>Tactical Rings &amp; Spell AoEs (Player TV)</strong><br />
+      <sub>Live player-facing TV output showing glow rings beneath real miniatures, spell cones/spheres, and door-driven LoS shadows.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/06-dm-tv-1inch-calibration.png"><img src="docs/screenshots/06-dm-tv-1inch-calibration.png" alt="True 1-Inch Physical Miniature Calibration" /></a>
+      <br /><strong>True 1-Inch Physical Miniature Calibration (<code>TV &amp; 1"</code>)</strong><br />
+      <sub>Per-Monitor V2 DPI scaling, diagonal presets, <code>0°/90°/180°/270°</code> table rotation, and camera sync modes.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/07-player-tv-1inch-ruler-overlay.png"><img src="docs/screenshots/07-player-tv-1inch-ruler-overlay.png" alt="Live On-TV 1-Inch Physical Ruler Overlay" /></a>
+      <br /><strong>Live On-TV 1-Inch Physical Ruler Overlay</strong><br />
+      <sub>Project exact 1-inch square &amp; circular mini base shapes onto your TV glass to verify 25.4 mm grid sizing in seconds.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/08-touch-and-eco-mode.png"><img src="docs/screenshots/08-touch-and-eco-mode.png" alt="Touchscreen UI & Low-Power Eco Mode" /></a>
+      <br /><strong>Touchscreen UI (<code>👆 Touch</code>) &amp; Low-Power <code>⚡ Eco</code> Mode</strong><br />
+      <sub>Enlarged fingertip hit targets + hardware-aware memory &amp; GPU savings designed for older laptops and Surface tablets.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/09-help-controls-and-hardware-tips.png"><img src="docs/screenshots/09-help-controls-and-hardware-tips.png" alt="Controls Cheat Sheet & Hardware Tips (F1)" /></a>
+      <br /><strong>Controls Cheat Sheet &amp; Hardware Tips (<code>F1</code>)</strong><br />
+      <sub>Built-in keyboard, mouse, and 2-finger touch reference alongside optimization tips for lower-spec hardware.</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 

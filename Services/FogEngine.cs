@@ -161,9 +161,9 @@ public sealed class FogEngine
         try
         {
             using var surface = CreateBackBufferSurface();
-            using var paint = CreateFogPaint(op, sigma);
-            paint.Style = SKPaintStyle.Fill;
-            surface.Canvas.DrawRect(SKRect.Create(left, top, right - left, bottom - top), paint);
+            using var fogPaint = CreateFogPaint(op, sigma);
+            fogPaint.Paint.Style = SKPaintStyle.Fill;
+            surface.Canvas.DrawRect(SKRect.Create(left, top, right - left, bottom - top), fogPaint.Paint);
             MarkDirty(left - sigma * 3, top - sigma * 3, right + sigma * 3, bottom + sigma * 3);
         }
         finally
@@ -205,9 +205,9 @@ public sealed class FogEngine
         try
         {
             using var surface = CreateBackBufferSurface();
-            using var paint = CreateFogPaint(op, sigma);
-            paint.Style = SKPaintStyle.Fill;
-            surface.Canvas.DrawPath(path, paint);
+            using var fogPaint = CreateFogPaint(op, sigma);
+            fogPaint.Paint.Style = SKPaintStyle.Fill;
+            surface.Canvas.DrawPath(path, fogPaint.Paint);
             MarkDirty(minX - sigma * 3 - 2, minY - sigma * 3 - 2, maxX + sigma * 3 + 2, maxY + sigma * 3 + 2);
         }
         finally
@@ -456,7 +456,8 @@ public sealed class FogEngine
         try
         {
             using var surface = CreateBackBufferSurface();
-            using var paint = CreateFogPaint(op, sigma);
+            using var fogPaint = CreateFogPaint(op, sigma);
+            var paint = fogPaint.Paint;
             paint.Style = SKPaintStyle.Stroke;
             paint.StrokeWidth = maskRadius * 2.0f;
             paint.StrokeCap = SKStrokeCap.Round;
@@ -491,7 +492,26 @@ public sealed class FogEngine
         return SKSurface.Create(info, FogBitmap.BackBuffer, FogBitmap.BackBufferStride);
     }
 
-    private static SKPaint CreateFogPaint(FogPaintOperation op, float blurSigma)
+    private readonly ref struct FogPaintScope : IDisposable
+    {
+        public SKPaint Paint { get; }
+        private readonly SKMaskFilter? _maskFilter;
+
+        public FogPaintScope(SKPaint paint, SKMaskFilter? maskFilter)
+        {
+            Paint = paint;
+            _maskFilter = maskFilter;
+        }
+
+        public void Dispose()
+        {
+            Paint.MaskFilter = null;
+            _maskFilter?.Dispose();
+            Paint.Dispose();
+        }
+    }
+
+    private static FogPaintScope CreateFogPaint(FogPaintOperation op, float blurSigma)
     {
         var paint = new SKPaint
         {
@@ -501,12 +521,14 @@ public sealed class FogEngine
             BlendMode = op == FogPaintOperation.Reveal ? SKBlendMode.DstOut : SKBlendMode.SrcOver
         };
 
+        SKMaskFilter? maskFilter = null;
         if (blurSigma > 0.25f)
         {
-            paint.MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, blurSigma);
+            maskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, blurSigma);
+            paint.MaskFilter = maskFilter;
         }
 
-        return paint;
+        return new FogPaintScope(paint, maskFilter);
     }
 
     private static float ComputeBlurSigma(float baseRadius, double softnessFraction)

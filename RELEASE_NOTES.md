@@ -1,8 +1,8 @@
-## Dice Chaos Display — `v1.1.0-beta.1` (Beta Pre-Release)
+## Dice Chaos Display — `v1.1.0-beta.2` (Beta Pre-Release)
 
-Welcome to **`v1.1.0-beta.1`** of **Dice Chaos Display** by **[Dice Chaos](https://dicechaos.com)**!
+Welcome to **`v1.1.0-beta.2`** of **Dice Chaos Display** by **[Dice Chaos](https://dicechaos.com)**!
 
-This major beta release adds full native multi-floor **`.dcvtt` v1.0.0** support, **Wall-Aware Exterior Fog & Door-Click Auto-Reveal**, a complete **Touchscreen & UX Overhaul**, a **Low-End Laptop Optimization Pass (`⚡ Eco` Mode)**, **built-in GitHub Self-Updating**, and a **dark Save-on-Exit prompt**.
+This hardening and polish update resolves **100% of our full-codebase architecture audit watchlist** (Critical, High, Medium, and Low items), adds crash-safe atomic campaign saves, upgrades LibVLC animated video playback to a tear-free triple-buffered pipeline, tightens self-updater cryptographic integrity, adds built-in **Older Laptop & Surface Performance Tips** in `F1` Help, and brings the full showcase gallery and `v1.1.0` documentation online.
 
 > **Part of the Dice Chaos Tabletop Suite:** Built side-by-side with **[Dice Chaos Maps](https://github.com/dicechaos/DiceChaosMaps)**, **[Dice Chaos Connections](https://github.com/dicechaos/DiceChaosConnections)**, and **[Dice Chaos Masters](https://github.com/dicechaos/DiceChaosMasters)** — or equip your table with handmade dice at **[dicechaos.com](https://dicechaos.com)**.
 
@@ -10,38 +10,38 @@ This major beta release adds full native multi-floor **`.dcvtt` v1.0.0** support
 
 ### Downloads
 - **Windows (x64):**
-  - **[DiceChaosDisplay-v1.1.0-beta.1-win-x64.zip](https://github.com/dicechaos/DiceChaosDisplay/releases/download/v1.1.0-beta.1/DiceChaosDisplay-v1.1.0-beta.1-win-x64.zip)** *(Self-contained portable `.zip` — extract anywhere and run `DiceChaosDisplay.exe`; no `.NET` runtime or codec installs required)*
-  - **`SHA256SUMS.txt`** is attached to this release for automatic cryptographic verification by the built-in updater (and manual checksum verification).
+  - **[DiceChaosDisplay-v1.1.0-beta.2-win-x64.zip](https://github.com/dicechaos/DiceChaosDisplay/releases/download/v1.1.0-beta.2/DiceChaosDisplay-v1.1.0-beta.2-win-x64.zip)** *(Self-contained portable `.zip` — extract anywhere and run `DiceChaosDisplay.exe`; no `.NET` runtime or codec installs required)*
+  - **`SHA256SUMS.txt`** is attached to this release for mandatory cryptographic verification by the built-in updater (and manual checksum verification).
+  - *Upgrading from `v1.1.0-beta.1`?* Just click **`Help → Check for Updates...`** (or the status-bar beta badge) to update in place while preserving your `.dicechaos` campaigns and maps.
 
 > **Windows SmartScreen Note:** Because builds are not yet signed with a commercial code-signing certificate, Windows may display *"Windows protected your PC"* on first launch. Click **More info** -> **Run anyway**.
 
 ---
 
-### What's New in `v1.1.0-beta.1`
+### What's New in `v1.1.0-beta.2`
 
-#### Native Multi-Floor `.dcvtt` (`v1.0.0`) Engine
-- **1-Click / Drag-and-Drop Multi-Story Bundles:** Lazily decodes `thumb.webp` on library import and composites `underground`, `ground`, `upper`, `roof`, and `sky` plates bottom-up with clean alpha layering (plus optional Daylight and DM-only Reference plates).
-- **Per-Floor Dynamic VTT Walls, Doors, Lights & Fog:** Strictly isolated per floor with sub-pixel grid alignment, live click-to-toggle `door` / `gate` / `hatch` / `window` portals (`Open All` / `Close All` + Undo/Redo), directional spotlight cones, ambient presets, and automatic **1-inch TV calibration** from `manifest.canvas.tvCalibration`.
-- **Spoiler-Free DM Encounter Dossiers & World Atlas Mode:** Numbered DM pins with boxed Read-Aloud copy buttons, tags, `[[Wiki-Link]]` jump chips, live per-pin Player TV reveal toggles, and World Atlas scale bar / travel pace / label jump search.
+#### Spoiler Safety, Stability & Thread-Safety Hardening
+- **Zero-Spoiler World Atlas Sub-Map Pins:** Enforced active-floor (`levelId`) and `dmOnly` filtering across both DM and Player TV renders so cross-realm or DM-only sub-map pins never appear on the Player TV.
+- **Panic Blackout Over Handouts (`B`):** Pressing **`B` (Blackout)** now covers active projected art handouts as well as the battlemap, acting as an instant full-table curtain.
+- **Tear-Free Animated Video Maps (`LibVLC`):** Replaced the single staging buffer with a lock-free, POH-pinned 3-slot `VlcFrameMailbox` and non-blocking background disposal to prevent tearing or shutdown hangs on `.webm` / `.mkv` battlemaps.
+- **Leak-Free Player TV & Scene Removal:** Deterministic `PlayerWindow` / `MapViewportControl` event teardown eliminates memory retention across repeated `F12` toggles; removing the currently live scene detaches safely before disposal and auto-engages Player TV Blackout.
+- **Ruler & Drag Capture Reliability:** Fixed mouse-capture leaks on the distance ruler and hardened `LostMouseCapture` recovery across all canvas drag tools.
 
-#### Wall-Aware Exterior Fog, Door Auto-Reveal & Zero-Leak Dynamic LoS
-- **1-Click `🌤 Reveal Outside` (Manual Fog):** Flood-reveals the entire outdoors while stopping cleanly at every `.dcvtt` wall and closed portal (including closed windows), keeping closed buildings 100% fogged (`Ctrl+Z` undoable).
-- **Door-Click Auto-Reveal:** Clicking a closed door open in Manual Fog mode automatically flood-reveals the enclosed hidden room behind that doorway in the same Undo step.
-- **Zero-Leak `👁 Dynamic LoS` (`🌤 Exterior Lit`):** Keeps outdoors visible while sealing closed interior rooms under solid black Player TV fog even when they have indoor lamps — opening a door immediately reveals that room live, and closing it re-hides it (automatically defaults OFF on `underground` basement floors).
-- **Right-Click / Long-Press Enclosed Room Toggle:** Right-click or long-press inside any wall-bounded room to **`🪣 Reveal Enclosed Room Here`** or **`🌑 Hide Enclosed Room Here`**.
+#### Lighting, Fog & Performance Engine Refinements
+- **Flicker LoS Isolation & Deterministic GPU/Skia Cleanup:** Torch/candle flicker ticks no longer re-rasterize `DynamicLosFogBitmap` or re-raycast player vision tokens; `SKMaskFilter` instances are deterministically disposed every stroke.
+- **Symmetric Lightmap Scaling & Scene-Scoped Wall Cache:** Lightmaps now resize symmetrically on portrait maps and when switching `⚡ Eco ↔ Balanced`, and `.dcvtt` wall vector caches are scoped by scene ID to eliminate cross-scene collisions.
+- **Synced Fog Undo & Room Reveal Parity:** Unified Undo history stays 1:1 synchronized with the 25-step fog cap, `ToggleRoomReveal` overrides `Dynamic LoS` with clean Undo restoration, and scene-card **Reset Fog** now routes cleanly through Undo/Redo.
 
-#### Touchscreen & UX Overhaul
-- **Multi-Touch Gestures:** Smooth 2-finger pinch-zoom & pan across all tools (with staggered stroke rollback), 500 ms stationary press-and-hold context menus, and `1.55×` expanded fingertip hit targets.
-- **Live `👆 Touch` Density Mode:** Enlarges buttons, menus, sliders, checkboxes, scrollbars, and tool rail live across all windows (persisted across restarts).
-- **Cleaner Layout & TV Visibility Clarity:** Pinned top Fog/Light quick strip (`☀ Reveal`, `🌤 Outside`, `🌑 Hide`, `☀ Light`, `👁 LoS`), DM-only diagonal fog hatch, conditional 100%-Fogged & Blackout DM banners, floating Polygon Draft action pill, `⋮` Scene Card menus, and updated **`F1` Keyboard, Mouse & Touch Controls** guide.
+#### Updater Security, Crash-Safe Storage & Tabletop UX Polish
+- **Fail-Closed Self-Updater Security:** Mandatory SHA-256 verification rejects releases without a valid hash, validates checksum redirect targets against GitHub's trusted host allowlist, handles UTF-8 BOMs in `SHA256SUMS.txt`, relaunches unelevated after UAC installs so Explorer drag-and-drop continues working, and recursively cleans empty staging folders.
+- **Crash-Safe Atomic Saves & Persisted Portal Overrides:** `.dicechaos` campaigns and `settings.json` now write to sibling temp files and commit atomically (`File.Move`) so mid-write crashes never corrupt files; per-portal `BlocksLightWhenClosed` right-click overrides now persist across saves, and derived DM pin helpers are excluded from saved JSON.
+- **Everyday DM Polish:** Added **`Ctrl+Shift+Z`** as Redo alongside `Ctrl+Y`, fixed **Calibrate 1-Inch Mini Scale on TV** to jump directly to the **`TV & 1"`** inspector tab, made the entire **5e Cone** outer curved tip accurately clickable/hoverable, unified the `20×` zoom ceiling across calibration and rendering, wired live `[[Wiki-Links]]` updates on newly placed pins, and kept `.dcvtt` `tvCalibration` campaign-scoped without overwriting your saved global TV diagonal.
+- **Hardware Performance Tips & Updated Docs:** Added a dedicated **Performance Tips (Older Laptops & Surface Tablets)** card inside **`F1` Help** (`Help → Performance Tips`), added a 9-screenshot showcase gallery to `README.md`, refreshed `FEATURES.md` to `v1.1.0`, and published the full [Architecture Blueprint](https://github.com/dicechaos/DiceChaosDisplay/blob/main/docs/ARCHITECTURE.md).
 
-#### Low-End Laptop Optimization Pass (`⚡ Eco` Mode)
-- **Hardware-Aware Performance Modes (`Auto` / `Balanced` / `⚡ Eco`):** Automatically engages Eco defaults on older 8 GB i3/i5 integrated-GPU laptops while preserving native **4K** whenever plugged into a 4K TV.
-- **Silent Idle & Low-RAM Architecture:** Split DM-only vs. Player TV repaint channels (zero unnecessary 4K TV redraws), transparent-tile culling & tight bounding-box trimming, strict LRU floor eviction, localized door-toggle raycasts, cached WPF vector/grid/text geometry, hardware-accelerated LibVLC video decode, gentle slow flicker in Eco, and a **`Static Lights (No Flicker · 0% Idle CPU)`** toggle.
+---
 
-#### Built-In GitHub Self-Updater & Polish
-- **Automatic Update Checks & 1-Click Install (`Help → Check for Updates...`):** Silent offline-safe startup check (with Beta/Pre-release channel enabled while in beta), live download progress, mandatory **SHA-256 verification**, Zip-Slip protection, save-before-restart prompt, and safe in-place updates that preserve local `.dicechaos` campaigns and maps.
-- **Dark Save-on-Exit Dialog & Clean Branding:** Standardized window titles, menus, and dialogs to **Dice Chaos Display** with a dark **`💾 Save & Exit` / `Exit Without Saving` / `Cancel`** prompt and a responsive top-left brand badge that prompts to open **[dicechaos.com](https://dicechaos.com)**.
+### Automated Verification
+- **`57 / 57` xUnit automated tests passing** in both Debug and Release (`48` test methods, `0` skipped, `0` warnings/errors), with full `%LocalAppData%\DiceChaosDisplay\settings.json` test isolation.
 
 ---
 

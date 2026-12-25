@@ -1,8 +1,11 @@
 using System.IO;
 using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DiceChaosDisplay.Controls;
@@ -150,12 +153,17 @@ public sealed class UxAndTouchInteractionTests
             {
                 var clearLayerMenu = win.FindName("ClearLayerMenu") as MenuItem;
                 var mapOverlaysMenu = win.FindName("MapOverlaysMenu") as MenuItem;
+                var helpMenu = win.FindName("HelpMenu") as MenuItem;
                 var mainMenu = win.FindName("MainMenuBar") as Menu;
 
                 Assert.NotNull(clearLayerMenu);
                 Assert.True(clearLayerMenu!.Items.Count >= 5);
                 Assert.NotNull(mapOverlaysMenu);
                 Assert.True(mapOverlaysMenu!.Items.Count >= 8);
+                Assert.NotNull(helpMenu);
+                Assert.Contains(
+                    helpMenu!.Items.OfType<MenuItem>(),
+                    item => (item.Header?.ToString() ?? string.Empty).Contains("Performance Tips", StringComparison.OrdinalIgnoreCase));
                 Assert.NotNull(mainMenu);
                 Assert.Equal(6, mainMenu!.Items.Count); // File, Edit, View, Scenes, TV, Help
 
@@ -174,8 +182,15 @@ public sealed class UxAndTouchInteractionTests
                 Assert.DoesNotContain("DM Studio", vm.PlayerPreviewWindowTitle, StringComparison.OrdinalIgnoreCase);
                 Assert.Contains("Dice Chaos Display", shortcutsWin.Title);
                 Assert.DoesNotContain("DM Studio", shortcutsWin.Title, StringComparison.OrdinalIgnoreCase);
+                Assert.NotNull(shortcutsWin.FindName("PerformanceTipsCard"));
 
                 shortcutsWin.Close();
+
+                // Verify Help -> Performance Tips constructor variant instantiates & closes cleanly
+                var perfHelpWin = new ShortcutsWindow(focusPerformanceTips: true);
+                Assert.NotNull(perfHelpWin.FindName("PerformanceTipsCard"));
+                Assert.NotNull(perfHelpWin.FindName("ContentScrollViewer"));
+                perfHelpWin.Close();
 
                 // Verify dark-themed Save-on-Exit / Website prompt dialog instantiates cleanly in all modes
                 var savePrompt = new CampaignPromptDialog(
@@ -337,12 +352,367 @@ public sealed class UxAndTouchInteractionTests
                     floor1.Lights,
                     scene.GetEffectiveLightingParams(),
                     renderDynamicLosFog: true);
+
+                dmViewport.DetachViewModel();
             }
             finally
             {
                 try { Directory.Delete(tempDir, recursive: true); } catch { }
             }
         });
+    }
+
+    [Fact]
+    public void PlayerWindow_OpenCloseCycle_DetachesTvViewport_AndAllowsGcCollection()
+    {
+        RunOnSta(() =>
+        {
+            if (Application.Current is null)
+            {
+                var app = new App();
+                app.InitializeComponent();
+            }
+
+            using var vm = new MainViewModel();
+            int baselineSubscribers = GetRepaintSubscriberCount(vm);
+
+            var refs = new List<(WeakReference<PlayerWindow> WindowRef, WeakReference<MapViewportControl> ViewportRef)>();
+            for (int i = 0; i < 3; i++)
+            {
+                refs.Add(OpenAndClosePlayerWindowInIsolatedFrame(vm));
+                // Immediately after closing, TvViewport MUST have unsubscribed from MainViewModel!
+                Assert.Equal(baselineSubscribers, GetRepaintSubscriberCount(vm));
+            }
+
+            // Pump dispatcher + collect garbage: closed PlayerWindow and TvViewport must be GC-eligible
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background,
+                new Action(() => frame.Continue = false));
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+
+            for (int g = 0; g < 4; g++)
+            {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+            }
+
+            foreach (var (winRef, vpRef) in refs)
+            {
+                Assert.False(winRef.TryGetTarget(out _), "Closed PlayerWindow remained strongly rooted after GC.");
+                Assert.False(vpRef.TryGetTarget(out _), "Closed PlayerWindow's MapViewportControl remained strongly rooted after GC.");
+            }
+        });
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference<PlayerWindow>, WeakReference<MapViewportControl>) OpenAndClosePlayerWindowInIsolatedFrame(MainViewModel vm)
+    {
+        var pw = new PlayerWindow(vm)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            WindowStyle = WindowStyle.None,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Left = -20000,
+            Top = -20000,
+            Width = 320,
+            Height = 180
+        };
+        var tvViewport = (MapViewportControl)pw.FindName("TvViewport");
+        Assert.NotNull(tvViewport);
+
+        pw.Show();
+        Assert.True(GetRepaintSubscriberCount(vm) >= 1);
+        pw.Close();
+
+        return (new WeakReference<PlayerWindow>(pw), new WeakReference<MapViewportControl>(tvViewport));
+    }
+
+    private static int GetRepaintSubscriberCount(MainViewModel vm)
+    {
+        var field = typeof(MainViewModel).GetField(
+            nameof(MainViewModel.ViewportRepaintRequested),
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        var del = field?.GetValue(vm) as Delegate;
+        return del?.GetInvocationList().Length ?? 0;
+    }
+
+    [Fact]
+    public void MapViewportControl_RulerDrag_ReleasesMouseCaptureOnMouseUp_AndOnLostCapture()
+    {
+        RunOnStaAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), $"DiceChaosRulerTest_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string dcvttPath = CreateTwoFloorBundle(tempDir);
+                using var vm = new MainViewModel();
+                await vm.AddScenesFromFilesAsync([dcvttPath]);
+                vm.ActiveTool = DmToolMode.Ruler;
+
+                var dmViewport = new MapViewportControl
+                {
+                    ViewModel = vm,
+                    IsDmView = true,
+                    Width = 800,
+                    Height = 600
+                };
+                dmViewport.Measure(new Size(800, 600));
+                dmViewport.Arrange(new Rect(0, 0, 800, 600));
+
+                // 1. Start Ruler drag via Left MouseDown
+                var down = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                {
+                    RoutedEvent = UIElement.MouseDownEvent,
+                    Source = dmViewport
+                };
+                dmViewport.RaiseEvent(down);
+                Assert.True(vm.IsRulerActive);
+
+                // Simulate dragged endpoint (> 2px) and release left mouse button
+                vm.RulerEndMapPt = new Point(vm.RulerStartMapPt.X + 200, vm.RulerStartMapPt.Y + 120);
+                var up = new MouseButtonEventArgs(Mouse.PrimaryDevice, 1, MouseButton.Left)
+                {
+                    RoutedEvent = UIElement.MouseUpEvent,
+                    Source = dmViewport
+                };
+                dmViewport.RaiseEvent(up);
+
+                // Capture MUST be released while measured line remains pinned on screen
+                Assert.False(dmViewport.IsMouseCaptured);
+                Assert.True(vm.IsRulerActive);
+
+                // 2. Single tap without dragging (< 2px) clears the pinned ruler cleanly & releases capture
+                dmViewport.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 2, MouseButton.Left)
+                {
+                    RoutedEvent = UIElement.MouseDownEvent,
+                    Source = dmViewport
+                });
+                dmViewport.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 3, MouseButton.Left)
+                {
+                    RoutedEvent = UIElement.MouseUpEvent,
+                    Source = dmViewport
+                });
+                Assert.False(dmViewport.IsMouseCaptured);
+                Assert.False(vm.IsRulerActive);
+
+                // 3. External LostMouseCapture during an active Ruler drag resets drag state cleanly
+                dmViewport.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 4, MouseButton.Left)
+                {
+                    RoutedEvent = UIElement.MouseDownEvent,
+                    Source = dmViewport
+                });
+                Assert.True(vm.IsRulerActive);
+                dmViewport.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 5)
+                {
+                    RoutedEvent = UIElement.LostMouseCaptureEvent,
+                    Source = dmViewport
+                });
+                // Subsequent MouseUp must not throw or leave capture stuck
+                Assert.False(dmViewport.IsMouseCaptured);
+
+                dmViewport.DetachViewModel();
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        });
+    }
+
+    [Fact]
+    public void MediumHardening_WallCacheSceneKeyIsolation_AndDiagonalInchesSingleFire()
+    {
+        RunOnStaAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), $"DiceChaosMediumUx_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                // 1. Two distinct .dcvtt scenes sharing IDENTICAL floor ID ("lv-1f") and wall count (1)
+                string bundleA = CreateSingleWallBundle(tempDir, "SceneA.dcvtt", "doc-a", wallX: 2);
+                string bundleB = CreateSingleWallBundle(tempDir, "SceneB.dcvtt", "doc-b", wallX: 7);
+
+                using var vm = new MainViewModel();
+                await vm.AddScenesFromFilesAsync([bundleA, bundleB]);
+                Assert.Equal(2, vm.Scenes.Count);
+
+                var dmViewport = new MapViewportControl
+                {
+                    ViewModel = vm,
+                    IsDmView = true,
+                    Width = 640,
+                    Height = 480
+                };
+                dmViewport.Measure(new Size(640, 480));
+                dmViewport.Arrange(new Rect(0, 0, 640, 480));
+                var rtb = new RenderTargetBitmap(640, 480, 96, 96, PixelFormats.Pbgra32);
+
+                // Render Scene A
+                await vm.SelectAndStageSceneAsync(vm.Scenes[0]);
+                rtb.Render(dmViewport);
+                var wallSceneField = typeof(MapViewportControl).GetField("_cachedWallSceneId", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                Assert.Equal(vm.Scenes[0].Id, (Guid)wallSceneField.GetValue(dmViewport)!);
+
+                // Switch to Scene B (same floor ID "lv-1f" & wall count 1) -> cache MUST rebuild for Scene B!
+                await vm.SelectAndStageSceneAsync(vm.Scenes[1]);
+                dmViewport.InvalidateVisual();
+                dmViewport.UpdateLayout();
+                rtb.Render(dmViewport);
+                Assert.Equal(vm.Scenes[1].Id, (Guid)wallSceneField.GetValue(dmViewport)!);
+
+                dmViewport.DetachViewModel();
+
+                // 2. DiagonalInches reset of ManualPhysicalPpi MUST fire ViewportRepaintRequested ONCE (no double-fire!)
+                vm.SuppressUserSettingsPersistence = true;
+                double origDiag = vm.TvProfile.DiagonalInches;
+                double origPpi = vm.TvProfile.ManualPhysicalPpi;
+                try
+                {
+                    vm.TvProfile.ManualPhysicalPpi = 95.0;
+                    int repaintCalls = 0;
+                    vm.ViewportRepaintRequested += (_, _) => repaintCalls++;
+                    vm.TvProfile.DiagonalInches = origDiag == 65.0 ? 55.0 : 65.0;
+                    Assert.Equal(0.0, vm.TvProfile.ManualPhysicalPpi);
+                    Assert.Equal(1, repaintCalls);
+                }
+                finally
+                {
+                    vm.TvProfile.DiagonalInches = origDiag;
+                    vm.TvProfile.ManualPhysicalPpi = origPpi;
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        });
+    }
+
+    [Fact]
+    public void LowPolish_PlayerWindowBlackoutCoversHandout_TwoFloorSchemaKind_AndZeroSettingsJsonPollution()
+    {
+        RunOnStaAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), $"DiceChaosLowUx_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string settingsPath = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "DiceChaosDisplay",
+                    "settings.json");
+                bool existedBefore = File.Exists(settingsPath);
+                byte[]? bytesBefore = existedBefore ? File.ReadAllBytes(settingsPath) : null;
+                DateTime? writeUtcBefore = existedBefore ? File.GetLastWriteTimeUtc(settingsPath) : null;
+
+                // 1. PlayerWindow Z-order: BlackoutSplashOverlay MUST render above HandoutPresenterOverlay
+                using var vm = new MainViewModel { SuppressUserSettingsPersistence = true };
+                var pw = new PlayerWindow(vm);
+                try
+                {
+                    var handoutGrid = Assert.IsType<System.Windows.Controls.Grid>(pw.FindName("HandoutPresenterOverlay"));
+                    var blackoutGrid = Assert.IsType<System.Windows.Controls.Grid>(pw.FindName("BlackoutSplashOverlay"));
+                    var overlayParent = Assert.IsType<System.Windows.Controls.Grid>(handoutGrid.Parent);
+                    Assert.Same(overlayParent, blackoutGrid.Parent);
+                    Assert.True(
+                        overlayParent.Children.IndexOf(blackoutGrid) > overlayParent.Children.IndexOf(handoutGrid),
+                        "BlackoutSplashOverlay must sit above HandoutPresenterOverlay so pressing B hides handouts too.");
+                }
+                finally
+                {
+                    pw.Close();
+                }
+
+                // 2. Two-floor synthetic fixture uses valid .dcvtt v1.0.0 kind/defaultVisible schema keys
+                string dcvttPath = CreateTwoFloorBundle(tempDir);
+                await vm.AddScenesFromFilesAsync([dcvttPath]);
+                var scene = vm.StagedScene!;
+                var f2 = scene.Floors.Single(f => f.ShortCode == "2F");
+                Assert.Equal("upper", f2.Kind);
+                await scene.SelectFloorAsync(f2.Id);
+                Assert.Equal(["1F", "2F"], scene.GetCompositeStackForView(isDmView: true).Select(f => f.Floor.ShortCode));
+
+                // 3. Test-safe setters + recordRecent:false MUST leave real settings.json 100% untouched
+                vm.SetIncludePrereleaseUpdates(!vm.IncludePrereleaseUpdates, persist: false);
+                vm.SetCheckForUpdatesOnStartup(!vm.CheckForUpdatesOnStartup, persist: false);
+                vm.TvProfile.DiagonalInches = vm.TvProfile.DiagonalInches == 55.0 ? 65.0 : 55.0;
+                string campPath = Path.Combine(tempDir, "clean_settings_check.dicechaos");
+                await vm.SaveCampaignAsync(campPath, recordRecent: false);
+                await vm.LoadCampaignAsync(campPath, recordRecent: false);
+
+                Assert.Equal(existedBefore, File.Exists(settingsPath));
+                if (existedBefore)
+                {
+                    Assert.Equal(writeUtcBefore, File.GetLastWriteTimeUtc(settingsPath));
+                    Assert.Equal(bytesBefore, File.ReadAllBytes(settingsPath));
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        });
+    }
+
+    private static string CreateSingleWallBundle(string dir, string fileName, string docId, double wallX)
+    {
+        string path = Path.Combine(dir, fileName);
+        string manifest = $$"""
+        {
+          "format": "dcvtt",
+          "schemaVersion": "1.0.0",
+          "generator": { "app": "QA", "version": "1.0.0", "exportedAt": "2026-12-25T00:00:00Z" },
+          "id": "{{docId}}",
+          "mode": "battlemap",
+          "title": "{{docId}}",
+          "thumbnail": "thumb.webp",
+          "plateMode": "separate",
+          "imageFormat": "webp",
+          "canvas": {
+            "widthCells": 10, "heightCells": 10, "pixelsPerCell": 80, "pixelWidth": 800, "pixelHeight": 800,
+            "cellScaleValue": 5, "cellScaleUnit": "ft",
+            "grid": { "type": "square", "baked": false, "colorHex": "#FFFFFF", "opacity": 0.2 }
+          },
+          "lighting": { "enabled": false, "activePresetId": "", "ambientColorHex": "#FFFFFF", "ambientIntensity": 1.0, "shadowSoftness": 0.5, "presets": [] },
+          "activeLevelId": "lv-1f",
+          "levels": [
+            {
+              "id": "lv-1f", "order": 0, "shortCode": "1F", "name": "Ground", "kind": "ground",
+              "elevationFt": 0, "elevationTopFt": 12, "isTransparent": false, "defaultVisible": true,
+              "images": { "player": "levels/1f.webp" },
+              "vtt": {
+                "walls": [
+                  { "a": { "x": {{wallX}}, "y": 1 }, "b": { "x": {{wallX}}, "y": 9 }, "blocksLight": true, "blocksMove": true, "source": "wall" }
+                ],
+                "portals": [],
+                "lights": []
+              }
+            }
+          ]
+        }
+        """;
+
+        byte[] imgBytes;
+        using (var bmp = new SKBitmap(800, 800))
+        using (var c = new SKCanvas(bmp))
+        {
+            c.Clear(SKColors.DarkSlateGray);
+            using var img = SKImage.FromBitmap(bmp);
+            using var enc = img.Encode(SKEncodedImageFormat.Webp, 80);
+            imgBytes = enc.ToArray();
+        }
+
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        using (var w = new StreamWriter(zip.CreateEntry("manifest.json").Open(), Encoding.UTF8)) w.Write(manifest);
+        foreach (string entryName in new[] { "thumb.webp", "levels/1f.webp" })
+        {
+            using var s = zip.CreateEntry(entryName, CompressionLevel.NoCompression).Open();
+            s.Write(imgBytes, 0, imgBytes.Length);
+        }
+        return path;
     }
 
     private static string CreateTwoFloorBundle(string dir)
@@ -376,24 +746,26 @@ public sealed class UxAndTouchInteractionTests
               "name": "Ground Floor",
               "shortCode": "1F",
               "order": 0,
-              "category": "ground",
+              "kind": "ground",
               "elevationFt": 0,
-              "visible": true,
+              "defaultVisible": true,
               "isTransparent": false,
               "images": { "player": "levels/00_1f/player.webp" },
-              "vtt": { "walls": [], "portals": [], "lights": [] }
+              "vtt": { "walls": [], "portals": [], "lights": [] },
+              "dmNotes": []
             },
             {
               "id": "lv-2f",
               "name": "Upper Floor",
               "shortCode": "2F",
               "order": 1,
-              "category": "upper",
+              "kind": "upper",
               "elevationFt": 12,
-              "visible": true,
+              "defaultVisible": true,
               "isTransparent": true,
               "images": { "player": "levels/01_2f/player.webp" },
-              "vtt": { "walls": [], "portals": [], "lights": [] }
+              "vtt": { "walls": [], "portals": [], "lights": [] },
+              "dmNotes": []
             }
           ],
           "lighting": {
@@ -404,8 +776,7 @@ public sealed class UxAndTouchInteractionTests
             "presets": [
               { "id": "night", "name": "Midnight Noir", "ambientColorHex": "#101830", "ambientIntensity": 0.35 }
             ]
-          },
-          "dmNotes": []
+          }
         }
         """;
 

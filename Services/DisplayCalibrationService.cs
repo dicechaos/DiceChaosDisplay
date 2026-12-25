@@ -250,7 +250,7 @@ public static class DisplayCalibrationService
         if (mapPixelsPerCell <= 0.001) return 1.0;
         double dpiScale = Math.Max(0.25, monitorEffectiveDpi / 96.0);
         double dipsPerRealInch = physicalMonitorPpi / dpiScale;
-        return Math.Clamp(dipsPerRealInch / mapPixelsPerCell, 0.02, 20.0);
+        return Math.Clamp(dipsPerRealInch / mapPixelsPerCell, ViewportMath.MinZoom, ViewportMath.MaxZoom);
     }
 
     /// <summary>

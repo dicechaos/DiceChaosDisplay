@@ -1,9 +1,9 @@
 <Window x:Class="DiceChaosDisplay.Views.ShortcutsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Dice Chaos Display — Keyboard, Mouse &amp; Touch Controls"
+        Title="Dice Chaos Display — Controls, Touch &amp; Hardware Help"
         Icon="pack://application:,,,/DiceChaosDisplay;component/Assets/AppIcon.ico"
-        Width="790" Height="640" MinWidth="620" MinHeight="480"
+        Width="820" Height="680" MinWidth="640" MinHeight="480"
         WindowStartupLocation="CenterOwner"
         ResizeMode="CanResizeWithGrip"
         Background="{StaticResource BgPanelBrush}"
@@ -25,6 +25,21 @@
             <Setter Property="FontSize" Value="11.5"/>
             <Setter Property="FontFamily" Value="Consolas"/>
         </Style>
+        <Style x:Key="PerfBadge" TargetType="Border">
+            <Setter Property="Background" Value="#143B2E"/>
+            <Setter Property="BorderBrush" Value="#2ED573"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Padding" Value="7,2"/>
+            <Setter Property="Margin" Value="0,1,8,4"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+        </Style>
+        <Style x:Key="PerfBadgeText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#6EE7B7"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontFamily" Value="Consolas"/>
+        </Style>
     </Window.Resources>
 
     <Grid Margin="20">
@@ -42,14 +57,15 @@
                    RenderOptions.BitmapScalingMode="HighQuality"
                    Margin="0,0,12,0" VerticalAlignment="Center"/>
             <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="KEYBOARD, MOUSE &amp; TOUCH CONTROLS" FontSize="16" FontWeight="Black" Foreground="#00D2FF"/>
-                <TextBlock Text="Zero-friction tabletop control across desktop monitors, Surface tablets, and touch-screen gaming tables."
+                <TextBlock Text="CONTROLS, TOUCH &amp; HARDWARE HELP" FontSize="16" FontWeight="Black" Foreground="#00D2FF"/>
+                <TextBlock Text="Zero-friction tabletop control across desktop monitors, older laptops, Surface tablets, and touch-screen gaming tables."
                            FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0"/>
             </StackPanel>
         </DockPanel>
 
-        <!-- Two-Column Cheat Sheet -->
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly">
+        <!-- Two-Column Cheat Sheet + Hardware Performance Guide -->
+        <ScrollViewer x:Name="ContentScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly">
+            <StackPanel>
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -180,7 +196,7 @@
                                 <TextBlock Text="Delete selected item / Deselect or cancel" VerticalAlignment="Center" FontSize="12"/>
                             </DockPanel>
                             <DockPanel Margin="0,2">
-                                <Border Style="{StaticResource KeyBadge}"><TextBlock Style="{StaticResource KeyText}" Text="Ctrl+Z / Ctrl+Y"/></Border>
+                                <Border Style="{StaticResource KeyBadge}"><TextBlock Style="{StaticResource KeyText}" Text="Ctrl+Z / Y / ⇧Z"/></Border>
                                 <TextBlock Text="Unified Undo / Redo (Fog, Doors, AoEs, Rings)" VerticalAlignment="Center" FontSize="12"/>
                             </DockPanel>
                         </StackPanel>
@@ -218,6 +234,79 @@
                     </Border>
                 </StackPanel>
             </Grid>
+
+            <!-- Full-Width Hardware & Low-End Device Advice Card -->
+            <Border x:Name="PerformanceTipsCard"
+                    Background="{StaticResource BgCardBrush}"
+                    BorderBrush="#2ED573"
+                    BorderThickness="1"
+                    CornerRadius="7"
+                    Padding="14,12"
+                    Margin="0,12,0,2">
+                <StackPanel>
+                    <TextBlock Text="⚡ PERFORMANCE TIPS FOR OLDER LAPTOPS, TABLETS &amp; LOW-END HARDWARE"
+                               FontSize="11.5" FontWeight="Bold" Foreground="#2ED573" Margin="0,0,0,3"/>
+                    <TextBlock Text="Running on an older 8 GB integrated-GPU laptop, mini-PC, or Surface Pro tablet? Use these recommendations for cool, quiet, responsive sessions:"
+                               FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="18"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left Tips -->
+                        <StackPanel Grid.Column="0">
+                            <StackPanel Margin="0,0,0,8">
+                                <Border Style="{StaticResource PerfBadge}"><TextBlock Style="{StaticResource PerfBadgeText}" Text="⚡ Eco Mode (Auto / Top Bar)"/></Border>
+                                <TextBlock FontSize="12" TextWrapping="Wrap">
+                                    Keep Performance Mode on <Run FontWeight="SemiBold" Foreground="White">Auto</Run> (auto-enables Eco on ≤ 8 GB RAM / ≤ 4-core devices) or toggle <Run FontWeight="SemiBold" Foreground="#6EE7B7">⚡ Eco</Run> in the top bar. Trims empty transparent tiles, evicts inactive .dcvtt floors, and still preserves crisp 4K when plugged into a 4K TV.
+                                </TextBlock>
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,0,8">
+                                <Border Style="{StaticResource PerfBadge}"><TextBlock Style="{StaticResource PerfBadgeText}" Text="Static Lights (No Flicker)"/></Border>
+                                <TextBlock FontSize="12" TextWrapping="Wrap">
+                                    Enable <Run FontWeight="SemiBold" Foreground="White">Static Lights (No Flicker)</Run> under <Run Foreground="#93C5FD">View → Performance Mode</Run> or the <Run Foreground="#93C5FD">Fog &amp; Layers</Run> tab for <Run FontWeight="SemiBold" Foreground="#6EE7B7">0% idle CPU/GPU</Run> — especially helpful on fanless tablets (like older Surface Pros) during long sessions.
+                                </TextBlock>
+                            </StackPanel>
+
+                            <StackPanel>
+                                <Border Style="{StaticResource PerfBadge}"><TextBlock Style="{StaticResource PerfBadgeText}" Text="1080p External TV Output"/></Border>
+                                <TextBlock FontSize="12" TextWrapping="Wrap">
+                                    If an older integrated GPU feels warm or sluggish driving a 4K TV, set the external TV resolution to <Run FontWeight="SemiBold" Foreground="White">1920×1080</Run> in Windows Display Settings. This cuts GPU fill-rate by <Run FontWeight="SemiBold" Foreground="#6EE7B7">4×</Run> while 1-inch miniature calibration adjusts automatically.
+                                </TextBlock>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Right Tips -->
+                        <StackPanel Grid.Column="2">
+                            <StackPanel Margin="0,0,0,8">
+                                <Border Style="{StaticResource PerfBadge}"><TextBlock Style="{StaticResource PerfBadgeText}" Text="Prefer MP4 (H.264) Over 4K WebM"/></Border>
+                                <TextBlock FontSize="12" TextWrapping="Wrap">
+                                    For animated looping battlemaps on older Intel HD/UHD graphics, prefer <Run FontWeight="SemiBold" Foreground="White">MP4 (H.264)</Run> over heavy 4K WebM (VP9/AV1) so hardware video decoding keeps CPU load, heat, and fan noise low.
+                                </TextBlock>
+                            </StackPanel>
+
+                            <StackPanel Margin="0,0,0,8">
+                                <Border Style="{StaticResource PerfBadge}"><TextBlock Style="{StaticResource PerfBadgeText}" Text="Stay Plugged Into AC Power"/></Border>
+                                <TextBlock FontSize="12" TextWrapping="Wrap">
+                                    Plug laptops and tablets into wall power when driving an external TV so Windows battery saver doesn't downclock the integrated GPU mid-session.
+                                </TextBlock>
+                            </StackPanel>
+
+                            <StackPanel>
+                                <Border Style="{StaticResource PerfBadge}"><TextBlock Style="{StaticResource PerfBadgeText}" Text="64-Bit x64 &amp; Mixed DPI Scaling"/></Border>
+                                <TextBlock FontSize="12" TextWrapping="Wrap">
+                                    Built natively for 64-bit (<Run FontWeight="SemiBold" Foreground="White">x64</Run>) Windows laptops &amp; tablets. High-DPI tablet screens (e.g., 200% Surface display) paired with 100%–150% external TVs are handled automatically via Per-Monitor V2 DPI.
+                                </TextBlock>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+            </StackPanel>
         </ScrollViewer>
 
         <!-- Footer -->
