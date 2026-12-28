@@ -34,8 +34,8 @@
 
 ## Download & Install
 
-1. Grab the latest self-contained portable archive (`DiceChaosDisplay-v*-win-x64.zip`) from **[GitHub Releases](https://github.com/dicechaos/DiceChaosDisplay/releases)**.
-2. Extract the `.zip` into any folder and launch **`DiceChaosDisplay.exe`**—the `.NET 10` runtime and `LibVLC` video codecs are bundled inside, so no extra installations are required.
+1. **Windows Installer (Recommended):** Download **`DiceChaosDisplay-v*-setup.exe`** from **[GitHub Releases](https://github.com/dicechaos/DiceChaosDisplay/releases)** and run Setup for Start Menu & Desktop shortcuts, clean *Add/Remove Programs* uninstall, and double-click **`.dicechaos`** / **`.dcvtt`** file associations.
+2. **Portable ZIP:** Prefer a portable folder? Download **`DiceChaosDisplay-v*-win-x64.zip`**, extract anywhere, and launch **`DiceChaosDisplay.exe`**—the `.NET 10` runtime and `LibVLC` video codecs are bundled inside, so no extra installations are required.
 3. **Built-In GitHub Updates:** Use **`Help → Check for Updates...`** (or the non-blocking status-bar update badge) to download SHA-256-verified updates directly from GitHub Releases without losing local `.dicechaos` campaigns or maps.
 
 > **Windows SmartScreen Note:** Because builds are not yet signed with a commercial EV certificate, Windows may display *"Windows protected your PC"* on first launch. Click **More info** -> **Run anyway**.

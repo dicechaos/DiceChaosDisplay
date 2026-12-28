@@ -2491,6 +2491,60 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         StatusMessage = $"Opened campaign '{CampaignName}' ({Scenes.Count} scenes, {Handouts.Count} handouts).";
     }
 
+    private static readonly HashSet<string> SupportedStartupMapExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".dcvtt", ".dd2vtt", ".uvtt", ".df2vtt",
+        ".png", ".jpg", ".jpeg", ".webp", ".bmp",
+        ".mp4", ".webm", ".mkv", ".avi", ".mov"
+    };
+
+    /// <summary>
+    /// Opens a .dicechaos campaign and/or supported map/bundle/video files supplied via Windows file association or CLI args.
+    /// </summary>
+    public async Task<bool> OpenStartupFilesAsync(IEnumerable<string> args, bool recordRecent = true)
+    {
+        string? campaignFile = null;
+        List<string> mapFiles = [];
+
+        foreach (string raw in args)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            string cleaned = raw.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(cleaned) || cleaned.StartsWith('-') || cleaned.StartsWith('/'))
+                continue;
+            if (!File.Exists(cleaned))
+                continue;
+
+            string ext = Path.GetExtension(cleaned);
+            if (ext.Equals(".dicechaos", StringComparison.OrdinalIgnoreCase))
+            {
+                campaignFile ??= cleaned;
+            }
+            else if (SupportedStartupMapExtensions.Contains(ext))
+            {
+                mapFiles.Add(cleaned);
+            }
+        }
+
+        if (campaignFile is not null)
+        {
+            await LoadCampaignAsync(campaignFile, recordRecent: recordRecent);
+            if (mapFiles.Count > 0)
+            {
+                await AddScenesFromFilesAsync(mapFiles);
+            }
+            return true;
+        }
+
+        if (mapFiles.Count > 0)
+        {
+            await AddScenesFromFilesAsync(mapFiles);
+            return true;
+        }
+
+        return false;
+    }
+
     public void NewCampaign()
     {
         foreach (var old in Scenes) old.Dispose();

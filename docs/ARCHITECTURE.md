@@ -129,16 +129,17 @@ flowchart TD
 
 Exact verified inventory of all **57 non-build files (22,798 lines)** as of `v1.1.0-beta.1` (excluding `bin/`, `obj/`, `publish/`, `Releases/`, `.git/`, and binary assets in `Assets/` and `docs/screenshots/`):
 
-### A. Bootstrap, Build, Manifest & CI/CD (7 files — 179 lines)
+### A. Bootstrap, Build, Installer, Manifest & CI/CD (8 files)
 
 | File | Lines | Layer | Role |
 | :--- | ---: | :--- | :--- |
 | [App.xaml](../App.xaml) | 21 | Shell | Entry `StartupUri="MainWindow.xaml"`, merges `Icons.xaml` & `DarkControls.xaml`, registers 6 global value converters |
-| [App.xaml.cs](../App.xaml.cs) | 13 | Shell | Partial `App` class (empty; no CLI arg parsing or global exception handler) |
+| [App.xaml.cs](../App.xaml.cs) | 13 | Shell | Partial `App` class (startup CLI args handled in `MainWindow.Loaded` via `MainViewModel.OpenStartupFilesAsync`) |
 | [app.manifest](../app.manifest) | 10 | Platform | Declares Per-Monitor V2 DPI awareness (`PerMonitorV2, PerMonitor`); non-elevated default |
 | [AssemblyInfo.cs](../AssemblyInfo.cs) | 10 | Platform | Standard WPF `ThemeInfo` assembly attribute |
-| [DiceChaosDisplay.csproj](../DiceChaosDisplay.csproj) | 44 | Build | `.NET 10` WPF project config, `1.1.0-beta.1` version metadata, Win32/pack icon resources, excludes `Tests\**`, NuGet refs |
-| [.github/workflows/ci.yml](../.github/workflows/ci.yml) | 58 | CI/CD | Runs Release `dotnet test` on push/PR; on `v*` tags publishes self-contained `win-x64` ZIP + `SHA256SUMS.txt` + GitHub Release |
+| [DiceChaosDisplay.csproj](../DiceChaosDisplay.csproj) | 44 | Build | `.NET 10` WPF project config, `1.1.0-beta.3` version metadata, Win32/pack icon resources, excludes `Tests\**`, NuGet refs |
+| [installer/DiceChaosDisplay.iss](../installer/DiceChaosDisplay.iss) | 85 | Installer | Inno Setup 6 Windows x64 installer (`DiceChaosDisplay-<tag>-setup.exe`): per-user default (`PrivilegesRequired=lowest`, optional all-users), Start Menu/Desktop icons, `.dicechaos`/`.dcvtt` `HKA` file associations |
+| [.github/workflows/ci.yml](../.github/workflows/ci.yml) | 90 | CI/CD | Runs Release `dotnet test` on push/PR; on `v*` tags publishes self-contained `win-x64` ZIP + Inno Setup `setup.exe` + dual-entry `SHA256SUMS.txt` + GitHub Release |
 | [Tests/DiceChaosDisplay.Tests.csproj](../Tests/DiceChaosDisplay.Tests.csproj) | 24 | Tests | xUnit `2.9.2` + `Microsoft.NET.Test.Sdk 17.12.0` test project referencing `DiceChaosDisplay.csproj` |
 
 ### B. Front-End WPF Windows, Dialogs, Themes & Converters (14 files — 4,849 lines)
@@ -597,7 +598,7 @@ sequenceDiagram
     end
 ```
 
-*Note:* `App.xaml.cs` currently has no command-line argument handling (opening a `.dicechaos` via CLI args does not auto-load) and no global `DispatcherUnhandledException` hook.
+*Note:* `MainWindow.Loaded` handles CLI startup arguments via `MainViewModel.OpenStartupFilesAsync(Environment.GetCommandLineArgs().Skip(1))` so double-clicking an associated `.dicechaos` campaign or `.dcvtt` map bundle opens it directly on launch. `App.xaml.cs` currently has no global `DispatcherUnhandledException` hook.
 
 ### 7.2 `GitHubUpdateService` Architecture (`Services/GitHubUpdateService.cs`, L1–796)
 
@@ -622,24 +623,24 @@ sequenceDiagram
 - **`ShortcutsWindow` (`Views/ShortcutsWindow.xaml/.cs`):** Unified `F1` Help guide (`ShortcutsWindow(bool focusPerformanceTips = false)`) featuring the 2-column Controls/Touch cheat sheet plus the full-width emerald `PerformanceTipsCard` (6 tips for older laptops/Surface tablets, jumped to directly via `Help → Performance Tips`).
 - **`AppIconGenerator` (`Services/AppIconGenerator.cs`, 898 lines):** Offline SkiaSharp procedural icon generator emitting 7-frame transparent 32bpp `AppIcon.ico` (`16–256px`), `AppIcon-256.png`, `AppIcon-1024.png`, and `AppIcon.svg`. Never invoked at app runtime; verified by `EngineAnd8KStressTests`.
 
-### 7.4 GitHub Actions Release Pipeline (`.github/workflows/ci.yml`, L1–58)
+### 7.4 GitHub Actions Release Pipeline (`.github/workflows/ci.yml`, L1–90)
 
 1. Runs on `windows-latest` for every push to `main`, push to `v*` tags, and PR to `main` (`.NET 10.0.x`).
 2. **Test Gate:** `dotnet test Tests/DiceChaosDisplay.Tests.csproj --configuration Release --verbosity normal`.
-3. **Tag Release (`refs/tags/v*` only):** Parses SemVer tag → publishes self-contained `win-x64` (`-p:DebugType=none -p:DebugSymbols=false`) → zips flat-root `Releases/DiceChaosDisplay-<tag>-win-x64.zip` → writes UTF-8 (no BOM) `Releases/SHA256SUMS.txt` via `pwsh` → publishes GitHub Release via `softprops/action-gh-release@v2` using `RELEASE_NOTES.md`, auto-marking hyphenated tags (`-beta.1`) as `prerelease: true`.
+3. **Tag Release (`refs/tags/v*` only):** Parses SemVer tag → publishes self-contained `win-x64` (`-p:DebugType=none -p:DebugSymbols=false`) → zips flat-root `Releases/DiceChaosDisplay-<tag>-win-x64.zip` → compiles Inno Setup 6 installer `Releases/DiceChaosDisplay-<tag>-setup.exe` via `ISCC.exe` (`installer/DiceChaosDisplay.iss`) → writes UTF-8 `Releases/SHA256SUMS.txt` with checksums for both `.exe` and `.zip` → publishes GitHub Release via `softprops/action-gh-release@v2` using `RELEASE_NOTES.md`, auto-marking hyphenated tags (`-beta.3`) as `prerelease: true`.
 
 ---
 
 ## 8. Automated Test Suite Coverage Matrix
 
-Total automated suite: **48 test methods (`45 [Fact]` + `3 [Theory]` × 4 rows) = 57 xUnit test cases** (`54` always-run synthetic cases + `3` optional real-fixture E2E tests using `Berlin_Magipunk_Funicular_4K_55in.dcvtt` when present in `Tests\Fixtures\` or `%USERPROFILE%\Downloads\`).
+Total automated suite: **50 test methods (`47 [Fact]` + `3 [Theory]` × 4 rows) = 59 xUnit test cases** (`56` always-run synthetic cases + `3` optional real-fixture E2E tests using `Berlin_Magipunk_Funicular_4K_55in.dcvtt` when present in `Tests\Fixtures\` or `%USERPROFILE%\Downloads\`).
 
 | Test File | `[Collection]` | Cases | Subsystems & Key Invariants Guarded |
 | :--- | :--- | :-: | :--- |
-| [Tests/DcvttIntegrationTests.cs](../Tests/DcvttIntegrationTests.cs) | `WpfUi` | 12 | `.dcvtt` v1.x schema/additive fields/ZIP-slip; lazy thumbnail decode; bottom-up composite stacks; per-floor VTT isolation & live door lighting + Undo; DM plate/pin/floor & multi-realm `WorldSubMapPins` (`LevelId` + `DmOnly`) spoiler isolation; `tvCalibration` + unbaked grid + World Atlas ruler + `.dicechaos` round-trip; fog coverage banners & `RevealAll` overriding LoS; zero-leak `RevealExterior` + atomic door auto-reveal + enclosed room toggle; 25-step fog undo cap sync, `ToggleRoomReveal` LoS override, live pin `[[Wiki-Links]]` & dirty tracking; undoable `HideAllFogForScene`, `PortalBlocksLightStates` round-trip & `[JsonIgnore]` pin JSON cleanliness; 2 Berlin Funicular 7-floor E2E contracts (`< 80 ms` 38-light warm toggle) |
+| [Tests/DcvttIntegrationTests.cs](../Tests/DcvttIntegrationTests.cs) | `WpfUi` | 13 | `.dcvtt` v1.x schema/additive fields/ZIP-slip; lazy thumbnail decode; bottom-up composite stacks; per-floor VTT isolation & live door lighting + Undo; DM plate/pin/floor & multi-realm `WorldSubMapPins` (`LevelId` + `DmOnly`) spoiler isolation; `tvCalibration` + unbaked grid + World Atlas ruler + `.dicechaos` round-trip; fog coverage banners & `RevealAll` overriding LoS; zero-leak `RevealExterior` + atomic door auto-reveal + enclosed room toggle; 25-step fog undo cap sync, `ToggleRoomReveal` LoS override, live pin `[[Wiki-Links]]` & dirty tracking; undoable `HideAllFogForScene`, `PortalBlocksLightStates` round-trip & `[JsonIgnore]` pin JSON cleanliness; CLI `OpenStartupFilesAsync` `.dicechaos`/`.dcvtt` loading & flag filtering; 2 Berlin Funicular 7-floor E2E contracts (`< 80 ms` 38-light warm toggle) |
 | [Tests/EngineAnd8KStressTests.cs](../Tests/EngineAnd8KStressTests.cs) | `WpfUi` | 20 | `ViewportMath` round-trips across `0°/90°/180°/270°`, cursor zoom anchor, 90° aspect swap, 5e ruler rules; 1-inch physical scale exact across `96/120/144/192` DPI; 8K `FogEngine` (`2048×1152` cap, `< 5 ms/step`, undo/PNG); 8K `MapAssetService` (`12` frozen `2048px` tiles); `.dd2vtt` & `.dicechaos` relative-path round-trip; `AppIconGenerator` 7-frame transparent ICO; unified Undo/Redo, Focus Mode & window icons; Player TV blackout auto-guard, queueing & Smart Floating Preview; `RemoveSceneAsync` detach-before-dispose & live TV blackout; concurrent `VlcFrameMailbox` zero-tear stress + non-blocking `VideoMapInstance.Dispose()`; pixel-exact 5e Cone tip hit-testing vs. `StreamGeometry.FillContains`, unified `[0.02, 20.0]` zoom clamp & crash-safe atomic `.dicechaos`/`settings.json` saves |
 | [Tests/UxAndTouchInteractionTests.cs](../Tests/UxAndTouchInteractionTests.cs) | `WpfUi` | 13 | `ApplyTouchManipulation` pinch/pan across all 4 rotations; `TouchGestureProcessor` 220ms staggered cancel, sticky lift suppression & 500ms/12-DIP long-press; `TouchThemeService` tokens, 6-menu structure, `PerformanceTipsCard`, zero legacy `"DM Studio"` branding, all 3 `CampaignPromptDialog` modes; polygon drafts, AoE rotate buttons, Focus ambient visibility & floor stepping; **`MapViewportControl` render non-freeze test on mutable `WriteableBitmap`s**; `PlayerWindow` GC leak / event detachment check; Ruler mouse-capture release & `LostMouseCapture` hardening; scene-keyed wall cache isolation & single-fire `DiagonalInches` cascade; `PlayerWindow` Blackout-over-Handout Z-order, `.dcvtt` `kind` schema & zero real `settings.json` pollution |
-| [Tests/GitHubUpdateTests.cs](../Tests/GitHubUpdateTests.cs) | `WpfUi` | 6 | `AppSemVer` numeric prerelease & stable precedence; beta/stable/draft/offline/403 API checks via `MockHttpHandler`; SHA-256 verify & tamper deletion, fail-closed missing-checksum rejection, UTF-8 BOM parsing, checksum redirect blocking, single-folder unwrap, ZIP-slip & untrusted HTTP rejection; live `powershell.exe` execution of `apply_update.ps1` preserving user `.dicechaos`/`.dcvtt` files + `-RelaunchUnelevated` (`explorer.exe`) & recursive empty folder cleanup; `UpdateDialog` & `SkipUpdateVersion` |
+| [Tests/GitHubUpdateTests.cs](../Tests/GitHubUpdateTests.cs) | `WpfUi` | 7 | `AppSemVer` numeric prerelease & stable precedence; beta/stable/draft/offline/403 API checks via `MockHttpHandler`; SHA-256 verify & tamper deletion, fail-closed missing-checksum rejection, UTF-8 BOM parsing, checksum redirect blocking, single-folder unwrap, ZIP-slip & untrusted HTTP rejection; multi-asset release (`setup.exe` + `.zip` + 2-line `SHA256SUMS.txt`) ZIP selection & `installer/DiceChaosDisplay.iss` contract; live `powershell.exe` execution of `apply_update.ps1` preserving user `.dicechaos`/`.dcvtt` files + `-RelaunchUnelevated` (`explorer.exe`) & recursive empty folder cleanup; `UpdateDialog` & `SkipUpdateVersion` |
 | [Tests/PerformanceOptimizationTests.cs](../Tests/PerformanceOptimizationTests.cs) | `WpfUi` | 6 | Eco auto-detect thresholds, display-aware `ResolveMaxPlateDimension` (`3840` on 4K, `2048` on 1080p) & `StaticLights`; sparse 4K transparent tile culling (`3` culled) & logical coord preservation; DM-only repaint isolation (`tvRepaints == 0`); lazy lightmap/LoS allocation & localized door raycast (`10 → 2` lights); flicker LoS isolation, `Dispose()` cache reset & symmetric portrait/upscale lightmap resizing; Berlin Funicular Eco LRU floor eviction (`6 → 1` loaded floor) |
 
 ### Test Harness Patterns & Manual Verification Gaps

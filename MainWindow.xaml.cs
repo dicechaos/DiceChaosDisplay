@@ -56,7 +56,22 @@ public partial class MainWindow : Window
             _viewModel.StatusMessage = $"Previous update did not complete cleanly — check Help → Check for Updates ({updateErr.Split('\n')[0]}).";
         }
 
+        _ = OpenStartupCommandLineFilesAsync();
         _ = RunStartupUpdateCheckAsync();
+    }
+
+    private async Task OpenStartupCommandLineFilesAsync()
+    {
+        try
+        {
+            var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+            if (args.Length == 0) return;
+            await _viewModel.OpenStartupFilesAsync(args);
+        }
+        catch (Exception ex)
+        {
+            _viewModel.StatusMessage = $"Could not open startup file: {ex.Message}";
+        }
     }
 
     private void MainWindow_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateResponsiveBrandBadge();

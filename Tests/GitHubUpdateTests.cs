@@ -423,6 +423,101 @@ public sealed class GitHubUpdateTests
         }
     }
 
+    [Fact]
+    public async Task GitHubUpdateService_MultiAssetRelease_SelectsPortableZipOverSetupExe_AndValidatesInstallerScript()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"DiceChaosMultiAsset_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            byte[] validZip = CreateZipBytes(new Dictionary<string, string>
+            {
+                ["DiceChaosDisplay.exe"] = "PORTABLE_PAYLOAD"
+            });
+            string zipSha = Convert.ToHexString(SHA256.HashData(validZip)).ToLowerInvariant();
+            string fakeSetupSha = new string('a', 64);
+
+            string setupName = "DiceChaosDisplay-v1.1.0-beta.3-setup.exe";
+            string zipName = "DiceChaosDisplay-v1.1.0-beta.3-win-x64.zip";
+            string setupUrl = $"https://github.com/dicechaos/DiceChaosDisplay/releases/download/v1.1.0-beta.3/{setupName}";
+            string zipUrl = $"https://github.com/dicechaos/DiceChaosDisplay/releases/download/v1.1.0-beta.3/{zipName}";
+            string sumUrl = "https://github.com/dicechaos/DiceChaosDisplay/releases/download/v1.1.0-beta.3/SHA256SUMS.txt";
+
+            string multiAssetReleasesJson = $$"""
+            [
+              {
+                "tag_name": "v1.1.0-beta.3",
+                "name": "Dice Chaos Display v1.1.0-beta.3",
+                "body": "Windows Inno Setup installer + portable ZIP",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/dicechaos/DiceChaosDisplay/releases/tag/v1.1.0-beta.3",
+                "assets": [
+                  {
+                    "name": "{{setupName}}",
+                    "browser_download_url": "{{setupUrl}}",
+                    "size": 190000000
+                  },
+                  {
+                    "name": "{{zipName}}",
+                    "browser_download_url": "{{zipUrl}}",
+                    "size": {{validZip.Length}}
+                  },
+                  {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "{{sumUrl}}",
+                    "size": 220
+                  }
+                ]
+              }
+            ]
+            """;
+
+            string twoLineSums = $"{fakeSetupSha}  {setupName}\n{zipSha}  {zipName}\n";
+
+            using var handler = new MockHttpHandler(req =>
+            {
+                string url = req.RequestUri!.ToString();
+                if (url == sumUrl)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(twoLineSums, Encoding.UTF8, "text/plain") };
+                if (url == zipUrl)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(validZip) };
+                if (url.Contains("/releases"))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(multiAssetReleasesJson, Encoding.UTF8, "application/json") };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using var svc = new GitHubUpdateService(handler);
+            var check = await svc.CheckForUpdateAsync(includePrereleases: true, currentVersionOverride: new AppSemVer(1, 1, 0, "beta.2"));
+            Assert.Equal(UpdateCheckStatus.UpdateAvailable, check.Status);
+            Assert.NotNull(check.AvailableRelease);
+            Assert.Equal(zipName, check.AvailableRelease!.AssetName);
+            Assert.Equal(zipUrl, check.AvailableRelease.AssetDownloadUrl);
+
+            var staged = await svc.DownloadAndStageUpdateAsync(check.AvailableRelease, customUpdatesRoot: tempRoot);
+            Assert.True(staged.Sha256WasVerified);
+            Assert.Equal(zipSha, staged.VerifiedSha256);
+            Assert.True(File.Exists(Path.Combine(staged.StagedRootDirectory, "DiceChaosDisplay.exe")));
+
+            // Validate installer/DiceChaosDisplay.iss contract
+            string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+            string issPath = Path.Combine(repoRoot, "installer", "DiceChaosDisplay.iss");
+            Assert.True(File.Exists(issPath), $"Expected Inno Setup script at {issPath}");
+            string issText = await File.ReadAllTextAsync(issPath);
+            Assert.Contains("AppId={{8E4C7D2B-4A19-4F3B-9C6E-2D5A8B1F3E74}", issText);
+            Assert.Contains("VersionInfoVersion={#MyAsmVersion}", issText);
+            Assert.Contains("OutputBaseFilename=DiceChaosDisplay-{#MyAppTag}-setup", issText);
+            Assert.Contains("Root: HKA;", issText);
+            Assert.Contains(".dicechaos", issText);
+            Assert.Contains(".dcvtt", issText);
+            Assert.DoesNotContain("DM Studio", issText, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
     private static byte[] CreateZipBytes(Dictionary<string, string> entries)
     {
         using var ms = new MemoryStream();

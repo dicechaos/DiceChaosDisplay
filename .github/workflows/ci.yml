@@ -26,7 +26,7 @@ jobs:
       - name: Restore & Run Test Suite
         run: dotnet test Tests/DiceChaosDisplay.Tests.csproj --configuration Release --verbosity normal
 
-      - name: Publish Self-Contained Windows x64 Package (on version tags)
+      - name: Publish Self-Contained Windows x64 Package & Installer (on version tags)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
@@ -40,11 +40,42 @@ jobs:
           $asmVersion = "$maj.$min.$pat.0"
           $folderName = "DiceChaosDisplay-$tag-win-x64"
           dotnet publish DiceChaosDisplay.csproj -c Release -r win-x64 --self-contained true -p:Version=$cleanVersion -p:AssemblyVersion=$asmVersion -p:FileVersion=$asmVersion -p:InformationalVersion=$cleanVersion -p:DebugType=none -p:DebugSymbols=false -o "publish/$folderName"
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+
           New-Item -ItemType Directory -Force -Path "Releases" | Out-Null
           $zipPath = "Releases/$folderName.zip"
           Compress-Archive -Path "publish/$folderName/*" -DestinationPath $zipPath -Force
-          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $folderName.zip" | Set-Content -Path "Releases/SHA256SUMS.txt" -Encoding UTF8
+
+          # Locate Inno Setup 6 compiler (pre-installed on windows-latest; fallback to Chocolatey if absent)
+          $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+          $iscc = if ($isccCmd) { $isccCmd.Source } else { $null }
+          if (-not $iscc) {
+            foreach ($cand in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "${env:ProgramFiles}\Inno Setup 6\ISCC.exe")) {
+              if (Test-Path $cand) { $iscc = $cand; break }
+            }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $cand = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $cand) { $iscc = $cand }
+          }
+          if (-not $iscc) { throw "Could not locate Inno Setup compiler (ISCC.exe)." }
+
+          $publishFullPath = (Resolve-Path "publish/$folderName").Path
+          $releasesFullPath = (Resolve-Path "Releases").Path
+          & $iscc "/DMyAppVersion=$cleanVersion" "/DMyAsmVersion=$asmVersion" "/DMyAppTag=$tag" "/DMyPublishDir=$publishFullPath" "/DMyOutputDir=$releasesFullPath" "installer/DiceChaosDisplay.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed with exit code $LASTEXITCODE" }
+
+          $setupName = "DiceChaosDisplay-$tag-setup.exe"
+          $setupPath = "Releases/$setupName"
+          if (-not (Test-Path $setupPath)) { throw "Expected installer not found at $setupPath" }
+
+          $setupHash = (Get-FileHash -Path $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+            "$setupHash  $setupName"
+            "$zipHash  $folderName.zip"
+          ) | Set-Content -Path "Releases/SHA256SUMS.txt" -Encoding UTF8
 
       - name: Create GitHub Release (on version tags)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -54,5 +85,6 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           body_path: RELEASE_NOTES.md
           files: |
+            Releases/*.exe
             Releases/*.zip
             Releases/SHA256SUMS.txt

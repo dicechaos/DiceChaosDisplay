@@ -1064,6 +1064,53 @@ public sealed class DcvttIntegrationTests
         });
     }
 
+    [Fact]
+    public void MainViewModel_OpenStartupFilesAsync_LoadsCampaignAndDcvtt_IgnoresFlagsAndMissingPaths()
+    {
+        RunOnStaAsync(async () =>
+        {
+            string tempDir = CreateTempDir();
+            try
+            {
+                string dcvttPath = CreateSyntheticMultiFloorDcvtt(tempDir);
+                string campaignPath = Path.Combine(tempDir, "startup_test.dicechaos");
+
+                // 1. Unknown CLI flags & missing paths return false and leave Scenes empty
+                using (var vm = new MainViewModel { SuppressUserSettingsPersistence = true })
+                {
+                    bool handled = await vm.OpenStartupFilesAsync(
+                        ["--unknown-flag", "/silent", Path.Combine(tempDir, "does_not_exist.dcvtt")],
+                        recordRecent: false);
+                    Assert.False(handled);
+                    Assert.Empty(vm.Scenes);
+
+                    // 2. Quoted .dcvtt path imports & stages cleanly
+                    bool dcvttHandled = await vm.OpenStartupFilesAsync([$"\"{dcvttPath}\""], recordRecent: false);
+                    Assert.True(dcvttHandled);
+                    Assert.Single(vm.Scenes);
+                    Assert.NotNull(vm.StagedScene);
+                    Assert.True(vm.StagedScene!.IsDcvttScene);
+
+                    await vm.SaveCampaignAsync(campaignPath, recordRecent: false);
+                }
+
+                // 3. Double-clicked .dicechaos file opens the saved campaign without touching real settings.json
+                using (var vm2 = new MainViewModel { SuppressUserSettingsPersistence = true })
+                {
+                    bool campHandled = await vm2.OpenStartupFilesAsync([campaignPath], recordRecent: false);
+                    Assert.True(campHandled);
+                    Assert.Single(vm2.Scenes);
+                    Assert.Equal(campaignPath, vm2.CurrentCampaignFilePath);
+                    Assert.False(vm2.HasUnsavedChanges);
+                }
+            }
+            finally
+            {
+                CleanupDir(tempDir);
+            }
+        });
+    }
+
     #region Helpers & Synthetic Fixtures
 
     private static string? FindBerlinFixturePath()
